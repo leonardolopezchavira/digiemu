@@ -33,8 +33,10 @@ is also drawn numbered along the bottom, and each change is printed: the
 way to check or find the page and knob LEDs' ids by watching what lights.
 
 A pad's velocity is where it is clicked: the top edge is 127, the bottom 30.
-PITCH pushes: its switch is the key under the knob (on the Model:Samples it
-opens a folder or picks a sample in the sample browser).
+LEVEL/DATA pushes, as on the hardware: a click on the knob (a drag turns
+it) presses the select switch, key code 32 -- the small key the device files
+name PITCH, drawn under the PITCH knob, which presses it too (on the
+Model:Samples it opens a folder or picks a sample in the sample browser).
 
 VOLUME is an encoder the firmware reads, not the Digitakt's analog pot, so
 this window has no software Master Volume: turning VOLUME sets the
@@ -137,6 +139,12 @@ LEVEL_DATA = (82, 150, 30)
 KNOB_NAME = {'VOL+DIST': 'VOLUME + DIST', 'VOLUME': 'MAIN VOLUME',
              'LEVEL/DATA': 'LEVEL / DATA', 'SWING/NUDGE': 'SWING / NUDGE',
              'CHANCE/COND': 'CHANCE / COND'}
+# A knob that pushes: clicking it (without turning it) presses this key,
+# as pushing LEVEL/DATA makes a selection on the hardware. The push switch
+# is key code 32, which the device files name PITCH.
+KNOB_PUSH = {'LEVEL/DATA': 'PITCH'}
+PUSH_SLOP = 3                        # px a click may move and stay a click
+
 KNOB_LEGEND = {
     'LEVEL/DATA': (('TRIG', ALT), (' / ', SEP), ('PAN', FUNC)),
     'SWING': (('NUDGE', ALT),),
@@ -314,6 +322,32 @@ class ModelPanel(DigitaktPanel):
                 self._bind_button(line, self.codes[label])
         self._draw_knob_leds()
         self._draw_led_probe()
+        self._bind_knob_pushes()
+
+    def _bind_knob_pushes(self):
+        """KNOB_PUSH: a click on the knob, not a drag, is a push. Shift-click
+        latches it, as on a key."""
+        c = self.canvas
+        for knob, key in KNOB_PUSH.items():
+            enc, code = self.enc_codes.get(knob), self.codes.get(key)
+            state = self.enc_items.get(enc)
+            if code is None or not state:
+                continue
+            for item in state[:2]:
+                c.tag_bind(item, '<ButtonPress-1>',
+                           lambda e: setattr(self, '_push_at', (e.x, e.y)),
+                           add='+')
+                c.tag_bind(item, '<ButtonRelease-1>',
+                           lambda e, k=code: self._knob_click(k, e))
+
+    def _knob_click(self, code, event):
+        """The mouse came up on a pushable knob: a push if it hardly moved."""
+        x0, y0 = getattr(self, '_push_at', (event.x, event.y))
+        self._push_at = None
+        if abs(event.x - x0) > PUSH_SLOP or abs(event.y - y0) > PUSH_SLOP:
+            return                            # it was a turn
+        self.press(code, event)
+        self.after(120, lambda: self.release(code))
 
     def _draw_page_leds(self, dev):
         """The 1:4 .. 4:4 LEDs over PAGE."""

@@ -1460,6 +1460,45 @@ class ModelPanelLayoutTest(unittest.TestCase):
                          (self.md.KNOB_RIGHT_X, self.md.KNOB_Y[0]))
 
 
+class ModelKnobPushTest(unittest.TestCase):
+    """A click on LEVEL/DATA is a push of the select switch; a drag is not."""
+
+    def _panel(self):
+        from emu import mdpanel
+        sent, later = [], []
+        p = types.SimpleNamespace(
+            press=lambda code, e=None: sent.append(('press', code)),
+            release=lambda code: sent.append(('release', code)),
+            after=lambda ms, fn: later.append(fn))
+        p._knob_click = lambda code, e: mdpanel.ModelPanel._knob_click(
+            p, code, e)
+        return p, sent, later
+
+    def test_a_click_pushes_and_lets_go(self):
+        p, sent, later = self._panel()
+        p._push_at = (100, 100)
+        p._knob_click(32, types.SimpleNamespace(x=101, y=99))
+        for fn in later:
+            fn()
+        self.assertEqual(sent, [('press', 32), ('release', 32)])
+
+    def test_a_drag_does_not(self):
+        p, sent, later = self._panel()
+        p._push_at = (100, 100)
+        p._knob_click(32, types.SimpleNamespace(x=100, y=80))
+        self.assertEqual((sent, later), ([], []))
+
+    def test_level_data_pushes_the_key_the_device_files_have(self):
+        from emu import device, mdpanel
+        here = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices')
+        for name in ('model-cycles.toml', 'model-samples.toml'):
+            dev = device.load(os.path.join(here, name))
+            self.assertIn(mdpanel.KNOB_PUSH['LEVEL/DATA'],
+                          dev.labels.values())
+            self.assertIn('LEVEL/DATA', dev.encoder_labels.values())
+
+
 class ModelInputTest(Quiet):
     """On a Model, _drain_input hands keys, pads and encoders to the board's
     panel (emu/modelboard.py) at once, by the device file's positions."""
