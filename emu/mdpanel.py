@@ -154,6 +154,14 @@ PAGE_LED_Y = 506
 PAGE_LED_S = 10
 KNOB_LED_S = 9
 
+# The Model:Cycles' two coloured knobs: LEVEL/DATA is blue and MAIN VOLUME
+# white, as on the hardware. (fill, outline, mark), as
+# DigitaktPanel.KNOB_COLORS.
+CYCLES_KNOB_COLORS = {
+    'LEVEL/DATA': ('#3d86c6', '#6aa7dc', '#e8f1fa'),
+    'VOLUME': ('#ecebe6', '#ffffff', '#3a3f46'),
+}
+
 # DIGIEMU_LED_PROBE: the unclaimed matrix LEDs, numbered, along the bottom.
 PROBE_Y = 740
 
@@ -240,6 +248,8 @@ class ModelPanel(DigitaktPanel):
             self.SUBTITLE = ('%s emulator · unofficial, not affiliated with '
                              'Elektron' % name)
             self.SAMPLES = getattr(dev, 'short', None) == 'ms'
+            if getattr(dev, 'short', None) == 'mc':
+                self.KNOB_COLORS = CYCLES_KNOB_COLORS
         self.BUTTONS, self.ENCODERS = layout(name)
         super().__init__(snapshot, syx=syx, **kw)
 
