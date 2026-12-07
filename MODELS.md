@@ -165,3 +165,30 @@ against its stock build.
   bootstrap's check.
 - The pads' pressure after the hit: a pad reads as one velocity until it is
   released.
+
+## The USB MIDI port (Transfer and Elektroid)
+
+The Model:Cycles 1.13 window opens a second pair of virtual MIDI ports named
+**Elektron Model:Cycles**, standing in for the hardware's USB port
+(`emu/usbrpc.py`, `[[usb]]` in `devices/model-cycles.toml`). What a tool
+sends there goes into the DIN receive ring in 512-byte chunks 5 ms apart;
+a hook at the file protocol's RPC entry (0x40080880) relabels DIN as USB,
+which is the only interface it accepts requests from, and a hook on the USB
+writer (0x400828fe) sends the firmware's replies back out of the port. The
+same two hooks restored 39 projects and 633 sounds from Transfer backups.
+
+Check the path without any MIDI ports, on a firmware folder:
+
+```sh
+uv run python -m emu.usbrpc --selftest "$HOME/Library/Application Support/digiemu/firmware/mc-1.13-44fe5862"
+```
+
+and, with the window running, through the virtual port as a tool would:
+
+```sh
+uv run python -m emu.usbrpc --ping "Model:Cycles"
+```
+
+Still open: whether Transfer accepts a port that is not a USB device, and
+whether Elektroid on Linux lists virtual ALSA ports. `DIGIEMU_USB=0` leaves
+the port closed.

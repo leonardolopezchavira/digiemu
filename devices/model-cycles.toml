@@ -241,3 +241,16 @@ fallback_request_hz = 2000
 [intro]
 channels = [3]
 post_intro_ips = 4680000
+
+# The USB MIDI port, for Elektron Transfer and Elektroid (emu/usbrpc.py):
+# the firmware's file protocol accepts requests from USB only, so a hook at
+# its RPC entry relabels DIN as USB, and one on the USB writer takes the
+# replies. Both were found on 1.13 and used to restore Transfer backups into
+# a +Drive. port_name is what the virtual ports are called: the hardware's
+# USB port name, as Elektroid's device table names the Model:Cycles (it
+# finds the device by its ping reply, id 27, not by the name).
+[[usb]]
+sha256 = "44fe586269631a0ca7da25a3383fc6733c314809505fc3cc52f1e0ed9800640c"
+rpc_entry = 0x40080880
+usb_send = 0x400828fe
+port_name = "Elektron Model:Cycles"
