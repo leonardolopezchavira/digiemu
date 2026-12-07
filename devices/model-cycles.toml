@@ -278,3 +278,11 @@ sha256 = "44fe586269631a0ca7da25a3383fc6733c314809505fc3cc52f1e0ed9800640c"
 rpc_entry = 0x40080880
 usb_send = 0x400828fe
 port_name = "Elektron Model:Cycles"
+# Where MAIN OS keeps its copy of the release header (ELE3 +0x00..+0x1F:
+# build "0038" at +0x08, version "1.13" at +0x0C), with a "loaded" flag in
+# the longword before it. The software-version request (opcode 0x02)
+# answers from it. MAIN OS reads it once from flash offset 0x20000
+# (0x4008f2c4), but the boot run serves the container at 0x80000, so the
+# snapshot holds zeros and Transfer gets an empty version and stalls. The
+# port seeds it from the .syx when it opens.
+release_header = 0x40fde7b4

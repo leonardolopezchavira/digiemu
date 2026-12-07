@@ -853,7 +853,6 @@ class Emulator(threading.Thread):
                 self.audio_live = False
             if self.midi_out is not None:
                 self.midi_out.install(m)
-            self._start_usb(m)
             self._board = ev.get('modelboard')
             if self.patch_machine:
                 sys.path.insert(0, os.path.join(os.path.dirname(
@@ -893,6 +892,10 @@ class Emulator(threading.Thread):
             # task's, once MIDI arrives): see never_fake_set_posts.
             never_fake_set_posts(m, ev, profile.set_post)
             self._identify_device(m, profile)
+            # After identifying: the port's hooks are per firmware, and
+            # until now there is no device or firmware to look them up by
+            # (started before it, the port silently never opened).
+            self._start_usb(m)
         except SETUP_ERRORS as exc:                    # noqa: BLE001
             self.error = self._describe_failure(exc)
             self.stats['status'] = 'failed to load'
@@ -1529,6 +1532,13 @@ class Emulator(threading.Thread):
             print('[usb] no USB MIDI port: %s' % exc, flush=True)
             return
         port.rpc.install(m)
+        if cfg.get('release_header') is not None and self.syx:
+            try:
+                version = usbrpc.seed_release_header(
+                    m.uc, cfg['release_header'], config.firmware(self.syx))
+                print('[usb] reports OS %s' % version, flush=True)
+            except (OSError, ValueError) as exc:
+                print('[usb] no release header: %s' % exc, flush=True)
         self.usb = port
         print('[usb] USB MIDI port: %s' % cfg['port_name'], flush=True)
         for problem in port.problems:

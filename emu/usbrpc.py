@@ -64,6 +64,19 @@ def config_for(device, sha256):
     return None
 
 
+def seed_release_header(uc, address, syx):
+    """Write the .syx's release header (the container's first 32 bytes: the
+    build and version the software-version request answers with) where MAIN
+    OS caches it, and mark it loaded. -> the version, e.g. '1.13'."""
+    from dt2.container import container
+    header = bytes(container(syx)[:32])
+    if not header.startswith(b'ELE3'):
+        raise ValueError('%s: no ELE3 release header' % syx)
+    uc.mem_write(address, header)
+    uc.mem_write(address - 4, struct.pack('>I', 1))
+    return header[12:24].strip(b'\0 ').decode('latin1')
+
+
 class UsbRpc:
     """The USB MIDI port's emulator side: an event source for
     longrun.spin, like midi.MidiIn.
@@ -291,6 +304,8 @@ def selftest(folder, ms=3000):
         rpc = UsbRpc(cfg['rpc_entry'], cfg['usb_send'], out.extend)
         s = session.Session(paths.gui, paths.syx, audio=False,
                             on_machine=lambda x: rpc.install(x.m))
+        if cfg.get('release_header') is not None:
+            seed_release_header(s.m.uc, cfg['release_header'], paths.syx)
         try:
             rpc.attach(s.m, s.ips)
             s.sources = tuple(s.sources) + (rpc,)
