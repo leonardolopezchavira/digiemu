@@ -29,8 +29,8 @@ The LEDs: each key lights itself, as on the other windows. The knob LEDs
 ([panel] knob_leds, lit while the knob's parameter is locked on a trig) and
 the page LEDs ([panel] page_leds) are drawn as their own squares. With
 DIGIEMU_LED_PROBE=1 in the environment, every matrix LED that no key lights
-is also drawn numbered along the bottom: the way to check or find the page
-and knob LEDs' ids by watching what lights.
+is also drawn numbered along the bottom, and each change is printed: the
+way to check or find the page and knob LEDs' ids by watching what lights.
 
 A pad's velocity is where it is clicked: the top edge is 127, the bottom 30.
 PITCH pushes: its switch is the key under the knob (on the Model:Samples it

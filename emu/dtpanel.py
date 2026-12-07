@@ -1052,6 +1052,14 @@ class DigitaktPanel(tk.Tk):
             rgb = self._led_rgb(led)
             self.canvas.itemconfigure(
                 dot, fill=_hex(rgb) if rgb else LED_OFF)
+        if os.environ.get('DIGIEMU_LED_PROBE'):
+            # The probe's record: every change in which of these LEDs are
+            # lit, so a check can be read from the terminal.
+            lit = sorted({led for led, _dot in self.page_items
+                          if self._led_rgb(led)})
+            if lit != getattr(self, '_probe_lit', None):
+                self._probe_lit = lit
+                print('LED probe: lit %s' % lit, flush=True)
 
     # --------------------------------------------------------------- samples
     def load_samples(self):

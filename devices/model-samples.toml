@@ -36,8 +36,8 @@ kind = "model"
 linear_channels = 0
 encoders = 16
 encoder_counts = 1
-# The pattern-page LEDs, 1:4 to 4:4: unverified, see [panel.knob_leds].
-page_leds = [48, 49, 50, 41]
+# The pattern-page LEDs, 1:4 to 4:4 (checked: see [panel.knob_leds]).
+page_leds = [52, 48, 49, 50]
 
 # code = [scan column, bit]: columns 0..3 of the FlexBus panel device. The
 # names, codes and LEDs are the factory UI test's (0x400521c8), checked
@@ -188,28 +188,27 @@ page_leds = [48, 49, 50, 41]
 47 = 30
 51 = 15
 
-# The LEDs no key lights, NOT YET VERIFIED: 19 of the 56 matrix positions
-# are not keys' (15, 24-27, 32-35, 41-43, 48-50, 52-55), and the hardware
-# has 4 pattern-page LEDs and 12 knob LEDs. These ids are a guess from the
-# matrix's shape -- three nibbles of four for the knobs' three rows, and the
-# bits beside PAGE's LED (51) for the pages -- until a run with
-# DIGIEMU_LED_PROBE=1 (emu/mdpanel.py) confirms them: lock a parameter on a
-# trig and see which number lights, and set a 64-step pattern playing.
+# The LEDs no key lights: 19 of the 56 matrix positions are not keys' (15,
+# 24-27, 32-35, 41-43, 48-50, 52-55). Checked on OS 1.13 of both Models by
+# locking each knob alone on trig 1 (emu.session, from a fresh resume, and
+# by hand in the window with DIGIEMU_LED_PROBE=1), and by playing a pattern
+# with a trig on it: the playing page's LED blinks on the beat, the others
+# stay lit. 53, 54 and 55 never lit.
 # LED id -> the encoder code of the knob it sits beside (lit while that
-# parameter is locked on a trig). Unverified, as above.
+# parameter is locked on the held trig).
 [panel.knob_leds]
-24 = 13   # PITCH
-25 = 1    # DECAY
-26 = 2    # COLOR / SMPL START
-27 = 3    # SHAPE / SMPL LENGTH
-32 = 14   # SWEEP / CUTOFF
-33 = 5    # CONTOUR / RESONANCE
-34 = 6    # DELAY SEND
-35 = 7    # REVERB SEND
-52 = 15   # LFO SPEED
-53 = 9    # VOL+DIST
-54 = 10   # SWING
-55 = 11   # CHANCE
+26 = 13   # PITCH
+34 = 1    # DECAY
+32 = 2    # COLOR / SMPL START
+41 = 3    # SHAPE / SMPL LENGTH
+27 = 14   # SWEEP / CUTOFF
+24 = 5    # CONTOUR / RESONANCE
+33 = 6    # DELAY SEND
+42 = 7    # REVERB SEND
+15 = 15   # LFO SPEED
+25 = 9    # VOL+DIST
+35 = 10   # SWING
+43 = 11   # CHANCE
 
 [[panel.group]]
 name = "trigs"
