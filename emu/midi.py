@@ -565,15 +565,19 @@ class HostMidi:
     a controller or a synth without any patching.
 
     Messages from either input go to `sink(bytes)`; send() takes the
-    firmware's byte stream and sends whole messages to both outputs.
+    firmware's byte stream and sends whole messages to both outputs. A
+    message from the device input goes to `device_sink(bytes)` first, when
+    there is one (emu/controller.py): what it returns True for goes no
+    further.
     DIGIEMU_MIDI_IN and DIGIEMU_MIDI_OUT pick a device by a substring of
     its name at start.
     """
 
-    def __init__(self, name, sink):
+    def __init__(self, name, sink, device_sink=None):
         self._rt = _rtmidi()
         self.name = name
         self._sink = sink
+        self.device_sink = device_sink
         self._lock = threading.Lock()
         self._parser = Parser()
         self.problems = []
@@ -602,7 +606,7 @@ class HostMidi:
                 except OSError as exc:
                     self.problems.append(str(exc))
 
-    def _open_in(self, how):
+    def _open_in(self, how, device=False):
         port = self._rt.MidiIn(name=self.name)
         # Keep SysEx and clock; drop active sensing.
         port.ignore_types(sysex=False, timing=False, active_sense=True)
@@ -611,8 +615,20 @@ class HostMidi:
         except Exception as exc:
             port.delete()
             raise OSError(str(exc)) from exc
-        port.set_callback(lambda event, _data: self._sink(bytes(event[0])))
+        receive = self._from_device if device else self._sink
+        port.set_callback(lambda event, _data: receive(bytes(event[0])))
         return port
+
+    def _from_device(self, msg):
+        """A message from the chosen device input: the controller's first."""
+        take = self.device_sink
+        if take is not None:
+            try:
+                if take(msg):
+                    return
+            except Exception as exc:                      # noqa: BLE001
+                print('[midi] controller: %s' % exc, flush=True)
+        self._sink(msg)
 
     @property
     def virtual(self):
@@ -658,7 +674,7 @@ class HostMidi:
             old.delete()
         if name:
             self._din = self._open_in(
-                lambda p: p.open_port(self._index(p, name)))
+                lambda p: p.open_port(self._index(p, name)), device=True)
             self.input = name
 
     def set_output(self, name):

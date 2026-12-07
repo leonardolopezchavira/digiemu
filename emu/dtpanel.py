@@ -64,7 +64,7 @@ import sys
 import time
 import tkinter as tk
 
-from emu import audioout, config
+from emu import audioout, config, controller
 from emu.gui import ON, OFF, Emulator, H, W
 
 # RGB for each framebuffer byte value: zero is off, anything else on.
@@ -265,6 +265,12 @@ class DigitaktPanel(tk.Tk):
                             midi_name='%s (digiemu)' % self.PRODUCT)
         self._midi_json = _midi_settings_path(snapshot)
         self._midi_win = None
+        self._ctl_win = None
+        ctl = getattr(self.emu, 'controller', None)
+        if ctl is not None:
+            ctl.path = controller.settings_path(self._midi_json)
+            if ctl.path:
+                ctl.load()
         self._apply_saved_midi()
         self._error_shown = None          # the failure currently drawn
         self.player = audioout.Player()
@@ -544,11 +550,135 @@ class DigitaktPanel(tk.Tk):
             row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
         buttons = tk.Frame(win, bg=BG)
         buttons.grid(row=3, column=0, columnspan=2, sticky='e', pady=(10, 0))
+        ttk.Button(buttons, text='Controller...',
+                   command=self.controller_menu).pack(side='left',
+                                                      padx=(0, 6))
         ttk.Button(buttons, text='Refresh', command=refresh).pack(
             side='left', padx=(0, 6))
         ttk.Button(buttons, text='Close', command=win.destroy).pack(
             side='left')
         refresh()
+
+    def controller_menu(self):
+        """Controller: bind the MIDI IN device's knobs, pads and buttons to
+        this panel's controls (emu/controller.py)."""
+        ctl = getattr(self.emu, 'controller', None)
+        if ctl is None:
+            return
+        if self._ctl_win is not None and self._ctl_win.winfo_exists():
+            self._ctl_win.lift()
+            return
+        from tkinter import ttk
+        win = self._ctl_win = tk.Toplevel(self)
+        win.title('%s controller' % self.PRODUCT)
+        win.configure(bg=BG, padx=14, pady=12)
+        win.transient(self)
+        host = self.emu.midi_host
+        source = getattr(host, 'input', None)
+        tk.Label(win, text=('Controller: %s' % source) if source else
+                 'Pick the controller as MIDI IN first (MIDI window).',
+                 bg=BG, fg=TEXT, font=('Helvetica', 10)).grid(
+            row=0, column=0, columnspan=2, sticky='w')
+        last = tk.Label(win, text='', bg=BG, fg=DIM, font=('Courier', 9))
+        last.grid(row=1, column=0, columnspan=2, sticky='w', pady=(2, 6))
+        tree = ttk.Treeview(win, columns=('kind', 'bound'), height=18,
+                            selectmode='browse')
+        tree.heading('#0', text='Control')
+        tree.heading('kind', text='')
+        tree.heading('bound', text='Bound to')
+        tree.column('#0', width=150)
+        tree.column('kind', width=72)
+        tree.column('bound', width=230)
+        tree.grid(row=2, column=0, rowspan=6, sticky='nsew')
+        order = {controller.ENCODER: 0, controller.PAD: 1, controller.KEY: 2}
+
+        def fill():
+            controls = controller.panel_controls(self.emu.device)
+            sel = tree.selection()
+            tree.delete(*tree.get_children())
+            for name, (kind, _code) in sorted(
+                    controls.items(), key=lambda kv: (order[kv[1][0]],
+                                                      kv[1][1])):
+                b = ctl.binding_for(name)
+                tree.insert('', 'end', iid=name, text=name, values=(
+                    kind, b.describe() if b else ''))
+            if sel and tree.exists(sel[0]):
+                tree.selection_set(sel[0])
+
+        def selected():
+            sel = tree.selection()
+            return sel[0] if sel else None
+
+        side = tk.Frame(win, bg=BG)
+        side.grid(row=2, column=1, sticky='n', padx=(10, 0))
+        status = tk.Label(side, text='', bg=BG, fg=AMBER,
+                          font=('Helvetica', 9), wraplength=200,
+                          justify='left')
+        mode = ttk.Combobox(side, state='readonly', width=12,
+                            values=controller.MODES)
+
+        def learn():
+            name = selected()
+            if name:
+                ctl.learn(name)
+
+        def clear():
+            name = selected()
+            if name:
+                ctl.unbind(name)
+
+        def set_mode(_e=None):
+            b = ctl.binding_for(selected() or '')
+            if b is not None and b.source == controller.CC:
+                b.mode = mode.get()
+                ctl._changed()
+
+        def show_selected(_e=None):
+            b = ctl.binding_for(selected() or '')
+            mode.set(b.mode if b is not None and b.mode else '')
+
+        ttk.Button(side, text='Learn', command=learn).pack(fill='x')
+        ttk.Button(side, text='Stop learning',
+                   command=ctl.finish_learn).pack(fill='x', pady=(4, 0))
+        ttk.Button(side, text='Clear', command=clear).pack(fill='x',
+                                                          pady=(4, 0))
+        tk.Label(side, text='Knob mode', bg=BG, fg=DIM,
+                 font=('Helvetica', 9)).pack(anchor='w', pady=(12, 0))
+        mode.pack(fill='x')
+        mode.bind('<<ComboboxSelected>>', set_mode)
+        status.pack(anchor='w', pady=(12, 0))
+        tk.Label(side, text=('Pick a control, press Learn, then move the '
+                             'controller\'s knob, pad or button. Turn a '
+                             'knob a few clicks both ways so its mode can '
+                             'be told. Anything unbound still goes to the '
+                             'MIDI port.'), bg=BG, fg=DIM,
+                 font=('Helvetica', 9), wraplength=200,
+                 justify='left').pack(anchor='w', pady=(12, 0))
+        ttk.Button(side, text='Close', command=win.destroy).pack(
+            fill='x', pady=(12, 0))
+        tree.bind('<<TreeviewSelect>>', show_selected)
+
+        changed = {'flag': True}
+        ctl.on_change = lambda: changed.__setitem__('flag', True)
+
+        def poll():
+            if not win.winfo_exists():
+                ctl.on_change = None
+                return
+            if changed['flag']:
+                changed['flag'] = False
+                fill()
+                show_selected()
+                try:
+                    ctl.save()
+                except OSError as exc:
+                    self._note('Controller bindings not saved: %s' % exc)
+            status['text'] = ('Learning %s: move a control...' % ctl.learning
+                              if ctl.learning else '')
+            if ctl.last:
+                last['text'] = 'Last: ' + controller._describe(ctl.last)
+            win.after(150, poll)
+        poll()
 
     def _recording(self):
         """The recording with its silent ends trimmed, or b''."""
