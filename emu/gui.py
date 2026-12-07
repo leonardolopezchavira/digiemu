@@ -74,8 +74,8 @@ from unicorn import UcError
 from unicorn.m68k_const import UC_M68K_REG_A7, UC_M68K_REG_PC, UC_M68K_REG_SR
 from emu.longrun import build, never_fake_set_posts, spin
 from emu.dtim import Dtims, Timers
-from emu import (audioout, config, device as devices, edma_sw, intfrc,
-                 midi, modelboard, native, panel, panelin, panelleds,
+from emu import (audioout, config, controller, device as devices, edma_sw,
+                 intfrc, midi, modelboard, native, panel, panelin, panelleds,
                  symbols)
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
@@ -331,9 +331,16 @@ class Emulator(threading.Thread):
         self.midi_host = None
         self.midi_out = None
         self.midi_error = None
+        # A MIDI controller as a second panel (emu/controller.py): its
+        # bindings are loaded by the window, which knows where they live.
+        self.controller = controller.Controller(
+            lambda kind, code, arg: self.inbox.append((kind, code, arg)),
+            lambda: controller.panel_controls(self.device))
         if midi_name:
             try:
-                self.midi_host = midi.HostMidi(midi_name, self.midi_in.put)
+                self.midi_host = midi.HostMidi(
+                    midi_name, self.midi_in.put,
+                    device_sink=self.controller.handle)
                 self.midi_out = midi.MidiOut(self.midi_host.send)
                 print('[midi] ports: %s' % midi_name, flush=True)
                 for problem in self.midi_host.problems:

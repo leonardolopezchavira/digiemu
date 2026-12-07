@@ -73,6 +73,17 @@ may be written inside the app itself.
   The firmware's own MIDI CONFIG still applies: after setup, PORT CONFIG >
   INPUT FROM is USB only, so set it to MIDI (and OUTPUT TO, for MIDI out).
   The Windows and macOS apps include MIDI; from source it needs `uv sync --extra midi`.
+- **A MIDI controller as a panel:** MIDI > Controller... binds the MIDI IN
+  device's knobs, pads and buttons to the panel's own: pick a control,
+  press Learn and move the controller's knob, pad or button. An endless
+  encoder then turns the knob as the knob's own encoder does, a pad plays a
+  pad with its velocity, and a button holds a key. This goes in as panel
+  input, so the firmware's MIDI CONFIG does not matter for it, and whatever
+  no binding claims (the keyboard's notes, say) still goes to MIDI IN. The
+  bindings are kept in `controller.json` beside the session; see
+  `emu/controller.py` for the format and the knob modes, and
+  `uv run python -m emu.controller --monitor` to see what a controller
+  sends.
 - **LOAD SAMPLES** (Digitakt and Model:Samples): see below.
 
 The Digitakt and Digitone windows share one plan: Master Volume and
