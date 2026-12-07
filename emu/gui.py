@@ -1176,6 +1176,20 @@ class Emulator(threading.Thread):
                 # responsive.
                 self._paced += executed / pits.sources[0].ips
                 ahead = self._paced - (time.time() - self._pace_t0)
+                queued = self._live_queued_s()
+                if queued is not None:
+                    # Live audio is playing: what is heard runs on the
+                    # output device's clock, not this one, and the two
+                    # drift apart (the firmware's audio rate is not the
+                    # host's exactly). Paced by the wall clock alone, the
+                    # emulator ran a little ahead and the device's queue
+                    # filled to its last buffer, 400 ms behind the panel.
+                    # So hold the queue at LIVE_PREBUFFER_MS instead, and
+                    # keep the wall clock's reckoning in step, so that if
+                    # the audio stops it carries on from here rather than
+                    # catching up in a burst.
+                    ahead = queued - self.LIVE_PREBUFFER_MS / 1000.0
+                    self._pace_t0 = time.time() - self._paced
                 if ahead > 0.003:
                     naptime = min(ahead, 0.05)
                     self._slept += naptime
@@ -1408,6 +1422,9 @@ class Emulator(threading.Thread):
     # Audio queued before live output starts, and again after it runs dry:
     # it absorbs the pacing's jitter (a Windows sleep can be 15 ms).
     LIVE_PREBUFFER_MS = 80
+    # The live output's block. The emulator is paced to keep the queue at
+    # LIVE_PREBUFFER_MS (_run); its 40 blocks are only headroom.
+    LIVE_BLOCK_MS = 10
 
     def _live_write(self, pcm):
         """Send freshly rendered audio to the host device (worker thread)."""
@@ -1417,7 +1434,8 @@ class Emulator(threading.Thread):
                 return
             try:
                 out = self._live_out = audioout.WaveOut(
-                    self.audio_cfg['rate'], 2, buffers=40, block_ms=10)
+                    self.audio_cfg['rate'], 2, buffers=40,
+                    block_ms=self.LIVE_BLOCK_MS)
             except OSError as exc:
                 self._live_error = str(exc)
                 print('[gui] live audio unavailable: %s' % exc, flush=True)
@@ -1451,7 +1469,17 @@ class Emulator(threading.Thread):
 
     def live_latency_ms(self):
         out = self._live_out
-        return 0 if out is None else out.queued() * 10
+        return 0 if out is None else out.queued() * self.LIVE_BLOCK_MS
+
+    def _live_queued_s(self):
+        """-> seconds of audio the output device holds and has not played,
+        or None while live audio is not playing (off, muted, not started
+        or run dry)."""
+        out = self._live_out
+        if (out is None or not self._live_started or not self.audio_live
+                or self.audio_muted):
+            return None
+        return out.queued() * self.LIVE_BLOCK_MS / 1000.0
 
     def _start_usb(self, m):
         """Open the USB MIDI port (emu/usbrpc.py), for a window, when the
