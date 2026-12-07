@@ -43,10 +43,11 @@ the hardware prints it.
 
 Each knob has its parameter-lock LED, and the four pattern-page LEDs sit over
 PAGE. Their matrix ids (`page_leds` and `[panel.knob_leds]` in the device
-files) are not verified yet: they are a guess from the 19 matrix positions
-no key uses. Run the window with `DIGIEMU_LED_PROBE=1` to see those 19
-numbered along the bottom, then lock a parameter on a trig, or play a 64-step
-pattern, and note which number lights.
+files) were checked on OS 1.13 of both Models by locking each knob on a trig
+and by playing a pattern. To check them again, run the window with
+`DIGIEMU_LED_PROBE=1`: the matrix positions no key uses are drawn numbered
+along the bottom (a debugging row the hardware does not have), and every
+change in them is printed to the terminal.
 
 ## What is shared with the Digitakt mk1
 
