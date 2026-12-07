@@ -75,8 +75,8 @@ from unicorn.m68k_const import UC_M68K_REG_A7, UC_M68K_REG_PC, UC_M68K_REG_SR
 from emu.longrun import build, never_fake_set_posts, spin
 from emu.dtim import Dtims, Timers
 from emu import (audioout, config, controller, device as devices, edma_sw,
-                 intfrc, midi, modelboard, native, panel, panelin, panelleds,
-                 symbols, usbrpc)
+                 intfrc, macactivity, midi, modelboard, native, panel,
+                 panelin, panelleds, symbols, usbrpc)
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
 from emu.snapshot import _SnapshotUnpickler, save as save_snapshot
@@ -383,6 +383,10 @@ class Emulator(threading.Thread):
         self._live_error = None
         self._live_started = False
         self._live_buf = bytearray()
+        # The cushion the pacing holds the live queue at: LIVE_PREBUFFER_MS,
+        # raised after a dropout and eased back once it is quiet again.
+        self.live_target_ms = self.LIVE_PREBUFFER_MS
+        self._live_calm_t = 0.0
         # Master Volume knob position (software gain on live output). 1.0
         # = unity; 0.0 = silent; the knob goes a bit above unity if turned
         # past 12 o'clock, with clipping at the host device.
@@ -1184,11 +1188,12 @@ class Emulator(threading.Thread):
                     # host's exactly). Paced by the wall clock alone, the
                     # emulator ran a little ahead and the device's queue
                     # filled to its last buffer, 400 ms behind the panel.
-                    # So hold the queue at LIVE_PREBUFFER_MS instead, and
+                    # So hold the queue at live_target_ms instead, and
                     # keep the wall clock's reckoning in step, so that if
                     # the audio stops it carries on from here rather than
                     # catching up in a burst.
-                    ahead = queued - self.LIVE_PREBUFFER_MS / 1000.0
+                    self._live_ease(time.time())
+                    ahead = queued - self.live_target_ms / 1000.0
                     self._pace_t0 = time.time() - self._paced
                 if ahead > 0.003:
                     naptime = min(ahead, 0.05)
@@ -1423,8 +1428,27 @@ class Emulator(threading.Thread):
     # it absorbs the pacing's jitter (a Windows sleep can be 15 ms).
     LIVE_PREBUFFER_MS = 80
     # The live output's block. The emulator is paced to keep the queue at
-    # LIVE_PREBUFFER_MS (_run); its 40 blocks are only headroom.
+    # live_target_ms (_run); its 40 blocks are only headroom.
     LIVE_BLOCK_MS = 10
+    # After a dropout the cushion grows by LIVE_GROW_MS, to at most
+    # LIVE_MAX_MS; after LIVE_CALM_S with none it shrinks by LIVE_EASE_MS, to
+    # no less than LIVE_PREBUFFER_MS. A dropout comes from the host taking
+    # the CPU away (another app opening, the window losing the focus), and
+    # the emulator has little to spare: this keeps the lag short while the
+    # host is quiet and still rides out a busy spell.
+    LIVE_GROW_MS = 40
+    LIVE_MAX_MS = 240
+    LIVE_EASE_MS = 20
+    LIVE_CALM_S = 10.0
+
+    def _live_ease(self, now):
+        """Shrink the cushion a step once LIVE_CALM_S has passed with no
+        dropout (worker thread)."""
+        if (self.live_target_ms > self.LIVE_PREBUFFER_MS
+                and now - self._live_calm_t >= self.LIVE_CALM_S):
+            self.live_target_ms = max(self.LIVE_PREBUFFER_MS,
+                                      self.live_target_ms - self.LIVE_EASE_MS)
+            self._live_calm_t = now
 
     def _live_write(self, pcm):
         """Send freshly rendered audio to the host device (worker thread)."""
@@ -1441,14 +1465,21 @@ class Emulator(threading.Thread):
                 print('[gui] live audio unavailable: %s' % exc, flush=True)
                 return
             out.gain = self._volume
+            # Live audio from here on: keep macOS from napping or
+            # deprioritising the process when the window is in the back.
+            macactivity.begin()
+            self._live_calm_t = time.time()
         if self._live_started and out.queued() == 0:
             # Ran dry (the emulator fell behind): build the cushion again
-            # rather than dribbling out block by block.
+            # rather than dribbling out block by block, and a larger one.
             self._live_started = False
             self.live_underruns += 1
+            self.live_target_ms = min(self.LIVE_MAX_MS,
+                                      self.live_target_ms + self.LIVE_GROW_MS)
+            self._live_calm_t = time.time()
         self._live_buf += pcm
         if not self._live_started:
-            need = self.audio_cfg['rate'] * 4 * self.LIVE_PREBUFFER_MS // 1000
+            need = self.audio_cfg['rate'] * 4 * self.live_target_ms // 1000
             if len(self._live_buf) < need:
                 return
             self._live_started = True
