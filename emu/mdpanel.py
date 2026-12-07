@@ -34,9 +34,9 @@ way to check or find the page and knob LEDs' ids by watching what lights.
 
 A pad's velocity is where it is clicked: the top edge is 127, the bottom 30.
 LEVEL/DATA pushes, as on the hardware: a click on the knob (a drag turns
-it) presses the select switch, key code 32 -- the small key the device files
-name PITCH, drawn under the PITCH knob, which presses it too (on the
-Model:Samples it opens a folder or picks a sample in the sample browser).
+it) presses the select switch, key code 32, which the device files name
+PITCH (on the Model:Samples it opens a folder or picks a sample in the
+sample browser). It has no key of its own on the panel.
 
 VOLUME is an encoder the firmware reads, not the Digitakt's analog pot, so
 this window has no software Master Volume: turning VOLUME sets the
@@ -199,12 +199,10 @@ def legend_text(legend):
 
 def layout(name):
     """-> (buttons, encoders) for the Model called `name` (a device file's
-    [device] name): its knobs in KNOBS order, PITCH's push switch under its
-    knob."""
+    [device] name): its knobs in KNOBS order. The select switch has no key
+    (KNOB_PUSH)."""
     encoders = encoders_for(KNOBS.get(name, KNOBS['Model:Samples']))
-    x, y, r = encoders['PITCH']
-    buttons = dict(BUTTONS, PITCH=(x - 28, y + r + 6, 56, 18, None, None))
-    return buttons, encoders
+    return dict(BUTTONS), encoders
 
 
 def page_led_boxes(n=4):
@@ -246,6 +244,7 @@ class ModelPanel(DigitaktPanel):
     SAMPLES = False
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
     SCREEN_SCALE = SCREEN_SCALE
+    UNDRAWN_KEYS = tuple(KNOB_PUSH.values())
 
     def __init__(self, snapshot, syx=None, **kw):
         dev = _product(syx)
@@ -294,13 +293,12 @@ class ModelPanel(DigitaktPanel):
     def _build_controls(self):
         super()._build_controls()
         c = self.canvas
-        # The knobs have no push switches to carry their names (PITCH's
-        # switch is a key under its knob and carries PITCH), so the names are
-        # written under each knob, and a legend under that.
+        # The knobs have no push switches to carry their names, so the
+        # names are written under each knob, and a legend under that.
         for label, (x, y, r) in self.ENCODERS.items():
             if label not in self.enc_codes:
                 continue
-            if label in self.codes:           # its push switch is its name
+            if label in self.BUTTONS:         # a key under it carries its name
                 below = y + r + 26
             else:
                 c.create_text(x, y + r + 4,

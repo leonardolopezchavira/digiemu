@@ -1390,7 +1390,7 @@ class ModelPanelLayoutTest(unittest.TestCase):
         for k, (x, y, r) in encoders.items():
             out['encoder ' + k] = (x - r, y - r, x + r, y + r)
             below = y + r + 26
-            if k not in dev.labels.values():        # its name is drawn under it
+            if k not in buttons:                    # its name is drawn under it
                 lines = self.md.knob_label_lines(k)
                 half = 3.4 * max(len(line) for line in lines)
                 out['name ' + k] = (x - half, y + r + 4, x + half,
@@ -1431,8 +1431,11 @@ class ModelPanelLayoutTest(unittest.TestCase):
     def test_every_control_has_a_place(self):
         for dev in self.devs:
             buttons, encoders = self.md.layout(dev.name)
-            self.assertEqual(set(dev.labels.values()) - set(buttons), set(),
-                             dev.name)
+            # The select switch has no key: a click on LEVEL/DATA pushes it.
+            undrawn = set(self.md.ModelPanel.UNDRAWN_KEYS)
+            self.assertEqual(undrawn, set(self.md.KNOB_PUSH.values()))
+            self.assertEqual(set(dev.labels.values()) - set(buttons),
+                             undrawn, dev.name)
             self.assertEqual(set(encoders), set(dev.encoder_labels.values()),
                              dev.name)
 

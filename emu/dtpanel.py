@@ -253,6 +253,10 @@ class DigitaktPanel(tk.Tk):
     # The OLED's zoom: 128x64 drawn SCREEN_SCALE times over. The Models'
     # window draws it smaller, at the hardware's proportions.
     SCREEN_SCALE = SCALE
+    # Keys with no key of their own on the panel: pressed some other way
+    # (the Models' select switch is a click on LEVEL/DATA), so neither
+    # placed nor sent to the overflow row.
+    UNDRAWN_KEYS = ()
     SAMPLES = True                       # the LOAD SAMPLES button
 
     def __init__(self, snapshot, syx=None, audio=True, save_on_exit=None,
@@ -680,6 +684,8 @@ class DigitaktPanel(tk.Tk):
         c = self.canvas
         overflow = []
         for label, code in sorted(self.codes.items()):
+            if label in self.UNDRAWN_KEYS:
+                continue
             spec = self.BUTTONS.get(label)
             if spec is None:
                 overflow.append((label, code))
