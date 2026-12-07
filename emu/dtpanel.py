@@ -761,8 +761,10 @@ class DigitaktPanel(tk.Tk):
             elif emu._live_error:
                 text = 'AUDIO  no output device'
             else:
+                # In 20 ms steps: the exact figure moves every tick, and
+                # each change is a redraw.
                 text = 'AUDIO  LIVE  ·  %d ms buffered' % (
-                    emu.live_latency_ms())
+                    emu.live_latency_ms() // 20 * 20)
                 if emu.live_underruns:
                     text += '  ·  %d dropouts' % emu.live_underruns
         elif emu.audio_on:
@@ -776,11 +778,24 @@ class DigitaktPanel(tk.Tk):
             text = 'AUDIO  starting'
         if self.player.error:
             text = 'AUDIO  no output device: %s' % self.player.error
-        self.canvas.itemconfigure(self.audio_text, text=text)
-        self.canvas.itemconfigure(self.audio_btns['PLAY'][1],
-                                  text='STOP' if playing else 'PLAY')
-        self.canvas.itemconfigure(self.audio_btns['MUTE'][1],
-                                  text='UNMUTE' if emu.audio_muted else 'MUTE')
+        self._set_text(self.audio_text, text)
+        self._set_text(self.audio_btns['PLAY'][1],
+                       'STOP' if playing else 'PLAY')
+        self._set_text(self.audio_btns['MUTE'][1],
+                       'UNMUTE' if emu.audio_muted else 'MUTE')
+
+    def _set_text(self, item, text, **kw):
+        """Set a canvas item's text only when it changes. Every
+        itemconfigure redraws the item, and these run 25 times a second:
+        a redraw is the window's time, not the emulator's, but on a host
+        with little to spare that is the difference."""
+        c = self.canvas
+        # Read back from the item, not a cache: other paths (failures,
+        # notes) configure these items directly.
+        if (c.itemcget(item, 'text') == text
+                and all(c.itemcget(item, k) == v for k, v in kw.items())):
+            return
+        c.itemconfigure(item, text=text, **kw)
 
     def draw_screen(self, fb):
         # Unchanged since the last refresh: nothing to do. Building the image
@@ -1341,7 +1356,7 @@ class DigitaktPanel(tk.Tk):
         text = 'held: %s      (shift-click latches, Esc clears)' % held
         if emu.device_error:
             text += '      no controls: ' + _first_line(emu.device_error, 90)
-        self.canvas.itemconfigure(self.status, text=text, fill=DIM)
+        self._set_text(self.status, text, fill=DIM)
 
 
 def _rejections(plan, limit=12):
