@@ -37,6 +37,8 @@ kind = "model"
 linear_channels = 0
 encoders = 16
 encoder_counts = 1
+# The pattern-page LEDs, 1:4 to 4:4: unverified, see [panel.knob_leds].
+page_leds = [48, 49, 50, 41]
 
 # code = [scan column, bit]: columns 0..3 of the FlexBus panel device. The
 # names, codes and LEDs are the factory UI test's (0x400521c8), checked
@@ -186,6 +188,29 @@ encoder_counts = 1
 46 = 29
 47 = 30
 51 = 15
+
+# The LEDs no key lights, NOT YET VERIFIED: 19 of the 56 matrix positions
+# are not keys' (15, 24-27, 32-35, 41-43, 48-50, 52-55), and the hardware
+# has 4 pattern-page LEDs and 12 knob LEDs. These ids are a guess from the
+# matrix's shape -- three nibbles of four for the knobs' three rows, and the
+# bits beside PAGE's LED (51) for the pages -- until a run with
+# DIGIEMU_LED_PROBE=1 (emu/mdpanel.py) confirms them: lock a parameter on a
+# trig and see which number lights, and set a 64-step pattern playing.
+# LED id -> the encoder code of the knob it sits beside (lit while that
+# parameter is locked on a trig). Unverified, as above.
+[panel.knob_leds]
+24 = 13   # PITCH
+25 = 1    # DECAY
+26 = 2    # COLOR / SMPL START
+27 = 3    # SHAPE / SMPL LENGTH
+32 = 14   # SWEEP / CUTOFF
+33 = 5    # CONTOUR / RESONANCE
+34 = 6    # DELAY SEND
+35 = 7    # REVERB SEND
+52 = 15   # LFO SPEED
+53 = 9    # VOL+DIST
+54 = 10   # SWING
+55 = 11   # CHANCE
 
 [[panel.group]]
 name = "trigs"

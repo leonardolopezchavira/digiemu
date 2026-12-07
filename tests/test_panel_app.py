@@ -1378,20 +1378,55 @@ class ModelPanelLayoutTest(unittest.TestCase):
     def boxes(self, dev):
         buttons, encoders = self.md.layout(dev.name)
         cls = self.md.ModelPanel
-        out = {'button ' + k: (x, y, x + w, y + h)
-               for k, (x, y, w, h, _s, _t) in buttons.items()
-               if k in dev.labels.values()}
+        out = {}
+        for k, (x, y, w, h, sub, _t) in buttons.items():
+            if k not in dev.labels.values():
+                continue
+            out['button ' + k] = (x, y, x + w, y + h)
+            if sub:                     # the legend under the key, 8-point
+                half = 3.2 * len(self.md.legend_text(sub))
+                out['legend ' + k] = (x + w / 2 - half, y + h + 4,
+                                      x + w / 2 + half, y + h + 16)
         for k, (x, y, r) in encoders.items():
             out['encoder ' + k] = (x - r, y - r, x + r, y + r)
+            below = y + r + 26
             if k not in dev.labels.values():        # its name is drawn under it
                 lines = self.md.knob_label_lines(k)
-                half = 3.2 * max(len(line) for line in lines)
+                half = 3.4 * max(len(line) for line in lines)
                 out['name ' + k] = (x - half, y + r + 4, x + half,
                                     y + r + 4 + 12 * len(lines))
-        sx, sy = cls.SCREEN_X, cls.SCREEN_Y
-        out['screen'] = (sx, sy, sx + self.gui.W * self.dt.SCALE,
-                         sy + self.gui.H * self.dt.SCALE)
+                below = y + r + 18
+            legend = self.md.KNOB_LEGEND.get(k)
+            if legend:
+                half = 3.2 * len(self.md.legend_text(legend))
+                out['knob legend ' + k] = (x - half, below, x + half,
+                                           below + 12)
+        names = dict(dev.encoder_labels)
+        for led, code in dev.knob_leds.items():
+            out['knob led %d' % led] = self.md.knob_led_box(
+                encoders[names[code]])
+        for i, box in enumerate(self.md.page_led_boxes(len(dev.page_leds))):
+            x0, y0, x1, y1 = box
+            out['page led %d' % i] = (x0, y0, x1, y1 + 12)    # + its 'k:4'
+        sx, sy, z = cls.SCREEN_X, cls.SCREEN_Y, cls.SCREEN_SCALE
+        out['screen'] = (sx - 14, sy - 14, sx + self.gui.W * z + 14,
+                         sy + self.gui.H * z + 14)
         return out
+
+    def test_the_leds_beside_knobs_and_over_page(self):
+        for dev in self.devs:
+            self.assertEqual(len(dev.page_leds), 4, dev.name)
+            self.assertEqual(len(dev.knob_leds), 12, dev.name)
+            # Every LED id is one matrix position, claimed once.
+            ids = (list(dev.leds) + list(dev.page_leds)
+                   + list(dev.knob_leds))
+            self.assertEqual(len(ids), len(set(ids)), dev.name)
+            self.assertTrue(all(0 <= i < 56 for i in ids), dev.name)
+            # The twelve track-parameter knobs have one each; the right-hand
+            # column and LEVEL/DATA have none.
+            names = {dev.encoder_labels[c] for c in dev.knob_leds.values()}
+            order = self.md.KNOBS[dev.name]
+            self.assertEqual(names, set(order[:12]), dev.name)
 
     def test_every_control_has_a_place(self):
         for dev in self.devs:
@@ -1420,7 +1455,9 @@ class ModelPanelLayoutTest(unittest.TestCase):
         cls = self.md.ModelPanel
         self.assertTrue(issubclass(cls, self.dt.DigitaktPanel))
         _b, encoders = self.md.layout('Model:Cycles')
-        self.assertEqual(encoders['VOLUME'], self.dt.MASTER_VOLUME)
+        # VOLUME heads the right-hand column of knobs, as on the hardware.
+        self.assertEqual(encoders['VOLUME'][:2],
+                         (self.md.KNOB_RIGHT_X, self.md.KNOB_Y[0]))
 
 
 class ModelInputTest(Quiet):

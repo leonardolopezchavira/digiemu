@@ -246,6 +246,9 @@ class DigitaktPanel(tk.Tk):
     ENCODERS = ENCODERS
     PANEL_W, PANEL_H = PANEL_W, PANEL_H
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
+    # The OLED's zoom: 128x64 drawn SCREEN_SCALE times over. The Models'
+    # window draws it smaller, at the hardware's proportions.
+    SCREEN_SCALE = SCALE
     SAMPLES = True                       # the LOAD SAMPLES button
 
     def __init__(self, snapshot, syx=None, audio=True, save_on_exit=None,
@@ -283,7 +286,8 @@ class DigitaktPanel(tk.Tk):
         self._led_version = -1
 
         self.screen = tk.PhotoImage(width=W, height=H)
-        self.big = tk.PhotoImage(width=W * SCALE, height=H * SCALE)
+        self.big = tk.PhotoImage(width=W * self.SCREEN_SCALE,
+                                  height=H * self.SCREEN_SCALE)
         self._draw_chrome()
         self.draw_screen(bytearray(W * H))
 
@@ -350,17 +354,17 @@ class DigitaktPanel(tk.Tk):
                       font=('Helvetica', 20, 'bold'), anchor='w')
         c.create_text(48, 60, text=self.SUBTITLE, fill=DIM,
                       font=('Helvetica', 9), anchor='w')
-        sx, sy = self.SCREEN_X, self.SCREEN_Y
-        self._rr(sx - 14, 88, W * SCALE + 28, H * SCALE + 28, 8,
+        sx, sy, zoom = self.SCREEN_X, self.SCREEN_Y, self.SCREEN_SCALE
+        self._rr(sx - 14, sy - 14, W * zoom + 28, H * zoom + 28, 8,
                  fill='#05070a', outline='#39414d')
         c.create_image(sx, sy, image=self.big, anchor='nw')
         # Covers the screen when the emulator fails; see _show_failure.
         self.err_box = c.create_rectangle(
-            sx, sy, sx + W * SCALE, sy + H * SCALE,
+            sx, sy, sx + W * zoom, sy + H * zoom,
             fill='#05070a', outline='', state='hidden')
         self.err_text = c.create_text(
             sx + 14, sy + 14, text='', fill=ERR,
-            font=('Helvetica', 10), anchor='nw', width=W * SCALE - 28,
+            font=('Helvetica', 10), anchor='nw', width=W * zoom - 28,
             state='hidden')
         self.status = c.create_text(24, 768, text='booting...', fill=DIM,
                                     font=('Helvetica', 10), anchor='w')
@@ -657,7 +661,8 @@ class DigitaktPanel(tk.Tk):
         self.screen.put(b'P6\n%d %d\n255\n' % (W, H) + body, to=(0, 0, W, H))
         # copy -zoom writes into the existing image; PhotoImage.zoom would
         # allocate a new one on every refresh.
-        self.tk.call(self.big, 'copy', self.screen, '-zoom', SCALE, SCALE)
+        self.tk.call(self.big, 'copy', self.screen, '-zoom', self.SCREEN_SCALE,
+                     self.SCREEN_SCALE)
 
     # --------------------------------------------------------------- widgets
     def _bind_button(self, item, code):
@@ -677,12 +682,12 @@ class DigitaktPanel(tk.Tk):
                 continue
             x, y, w, h, sub, tint = spec
             rect = self._rr(x, y, w, h, 7, fill=FACE, outline=EDGE)
-            txt = c.create_text(x + w / 2, y + h / 2, text=label[:13],
+            txt = c.create_text(x + w / 2, y + h / 2,
+                                text=self._button_text(label),
                                 fill=tint or TEXT,
                                 font=('Helvetica', 10, 'bold'))
             if sub:
-                c.create_text(x + w / 2, y + h + 11, text=sub, fill=DIM,
-                              font=('Helvetica', 8))
+                self._draw_caption(x, y, w, h, sub)
             self.items[code] = (rect, txt)
             self.text_fill[code] = tint or TEXT
             self._bind_button(rect, code)
@@ -708,14 +713,7 @@ class DigitaktPanel(tk.Tk):
         dev = getattr(self.emu, 'device', None)
         self.led_of = {code: led for led, code in
                        (getattr(dev, 'leds', None) or {}).items()}
-        page = self.BUTTONS['PAGE']
-        for i, led in enumerate(getattr(dev, 'page_leds', ()) or ()):
-            # The 1/4..4/4 dots sit just above PAGE (not below, as before):
-            # the picture places them there, with PAGE under them.
-            cx, cy = page[0] + 13 + i * 22, page[1] - 12
-            dot = c.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
-                                fill=LED_OFF, outline=EDGE)
-            self.page_items.append((led, dot))
+        self._draw_page_leds(dev)
         self._led_version = -1
 
         for label, code in self.enc_codes.items():
@@ -751,6 +749,28 @@ class DigitaktPanel(tk.Tk):
                            lambda e, k=code: self._drag_start(k, e))
                 c.tag_bind(item, '<B1-Motion>',
                            lambda e, k=code: self._drag(k, e))
+
+    def _button_text(self, label):
+        """-> the text drawn on the key the firmware calls `label`."""
+        return label[:13]
+
+    def _draw_caption(self, x, y, w, h, sub):
+        """The secondary caption under the key at (x, y, w, h)."""
+        self.canvas.create_text(x + w / 2, y + h + 11, text=sub, fill=DIM,
+                                font=('Helvetica', 8))
+
+    def _draw_page_leds(self, dev):
+        """The pattern-page LEDs: they have no key of their own, and sit in
+        a row over PAGE, page 1 on the left. Each goes in page_items, which
+        _draw_leds lights in the LED's own colour."""
+        page = self.BUTTONS['PAGE']
+        for i, led in enumerate(getattr(dev, 'page_leds', ()) or ()):
+            # The 1/4..4/4 dots sit just above PAGE (not below, as before):
+            # the picture places them there, with PAGE under them.
+            cx, cy = page[0] + 13 + i * 22, page[1] - 12
+            dot = self.canvas.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
+                                          fill=LED_OFF, outline=EDGE)
+            self.page_items.append((led, dot))
 
     # ----------------------------------------------------------------- input
     def press(self, code, event=None):

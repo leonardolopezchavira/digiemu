@@ -33,6 +33,21 @@ The window is `emu/mdpanel.py`:
 uv run python -m emu.mdpanel SNAPSHOT [--syx PATH] [--save-on-exit PATH] [--no-audio]
 ```
 
+It places the controls where the hardware has them: LEVEL/DATA and the
+screen top left, the function keys in a block under them, MACHINE, PUNCH,
+GATE and LFO in a column beside the screen, the twelve track-parameter knobs
+in three rows of four with VOLUME, REVERB SIZE and DELAY TIME right of them,
+the pads with PAGE, and the trigs along the bottom. Under each key is what it
+does with FUNCTION held (underlined, amber) or with another key (grey), as
+the hardware prints it.
+
+Each knob has its parameter-lock LED, and the four pattern-page LEDs sit over
+PAGE. Their matrix ids (`page_leds` and `[panel.knob_leds]` in the device
+files) are not verified yet: they are a guess from the 19 matrix positions
+no key uses. Run the window with `DIGIEMU_LED_PROBE=1` to see those 19
+numbered along the bottom, then lock a parameter on a trig, or play a 64-step
+pattern, and note which number lights.
+
 ## What is shared with the Digitakt mk1
 
 The OS file is the same container: a bootstrap (section 2), the main OS at

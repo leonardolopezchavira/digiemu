@@ -2,10 +2,21 @@
 
 The machinery is emu/dtpanel.py's -- the emulator thread, input, key LEDs,
 audio controls, MIDI, LOAD SAMPLES, session save and shutdown -- and this
-module places the Models' controls: VOLUME and LEVEL/DATA at the top left,
-fourteen parameter knobs in two rows right of the screen, a row of keys
-under the screen, the transport, the six velocity pads and the sixteen trig
-keys in one row.
+module places the Models' controls where the hardware has them:
+
+- LEVEL/DATA and the screen at the top left; under them BACK, SETTINGS and
+  TEMPO, then RECORD, PLAY and STOP, then FUNCTION and RETRIG, then
+  PATTERN and TRACK.
+- A column of four keys right of the screen: MACHINE, PUNCH, GATE and LFO
+  (WAVE, LOOP, FLIP and LFO on the Model:Samples).
+- Twelve parameter knobs in three rows of four, each with its LED, and a
+  column of three right of them: VOLUME, REVERB SIZE and DELAY TIME.
+- The six pads in a row with PAGE right of them, the four pattern-page LEDs
+  over PAGE, and the sixteen trig keys along the bottom.
+
+Under each key is what it does with FUNCTION held, as on the hardware: an
+underlined amber legend is a FUNCTION combination (FUNCTION + RECORD is
+COPY), and a grey one is another combination (PATTERN + T1 picks bank A).
 
 The Models scan their own panel (emu/modelboard.py), so a key is not a wire
 position on a panel MCU: devices/model-cycles.toml and model-samples.toml say
@@ -13,6 +24,13 @@ which scan column and bit each key is, which ADC channel each pad, which LED
 each lights and what each is called. Both products have the same panel; the
 Model:Cycles' MACHINE, PUNCH and GATE keys are the Model:Samples' WAVE, LOOP
 and FLIP, and five of their knobs differ.
+
+The LEDs: each key lights itself, as on the other windows. The knob LEDs
+([panel] knob_leds, lit while the knob's parameter is locked on a trig) and
+the page LEDs ([panel] page_leds) are drawn as their own squares. With
+DIGIEMU_LED_PROBE=1 in the environment, every matrix LED that no key lights
+is also drawn numbered along the bottom: the way to check or find the page
+and knob LEDs' ids by watching what lights.
 
 A pad's velocity is where it is clicked: the top edge is 127, the bottom 30.
 PITCH pushes: its switch is the key under the knob (on the Model:Samples it
@@ -29,68 +47,138 @@ sample put in /incoming is in the sample browser after the rebuild.
     uv run python -m emu.mdpanel [snapshot] [--syx PATH]
                                  [--save-on-exit PATH] [--no-audio] [--app]
 """
+import os
 import sys
 
 from emu import config, dtpanel
 from emu import device as devices
-from emu.dtpanel import AMBER, PLAY_C, REC_C, DigitaktPanel
+from emu.dtpanel import AMBER, DIM, EDGE, LED_OFF, PLAY_C, REC_C, TEXT
+from emu.dtpanel import DigitaktPanel
 
-# The key row under the screen, by the Model:Samples' names; the Model:Cycles'
-# MACHINE, PUNCH and GATE take WAVE's, LOOP's and FLIP's places.
-KEY_ROW = ('FUNCTION', 'PATTERN', 'TRACK', 'PAGE', 'TEMPO', 'SETTINGS',
-           'BACK', 'RETRIG', 'WAVE', 'LOOP', 'FLIP', 'LFO')
+# Legend styles: FUNC, a FUNCTION combination (underlined, amber); ALT,
+# another combination or mode (grey); SEP, the ' / ' between them.
+FUNC, ALT, SEP = 'func', 'alt', 'sep'
+FUNC_C = '#c99a3e'                  # a dimmer AMBER: a legend, not a key
+
+# The Model:Samples' names for the Model:Cycles' MACHINE, PUNCH and GATE.
 SAME_PLACE = {'MACHINE': 'WAVE', 'PUNCH': 'LOOP', 'GATE': 'FLIP'}
 
-# label -> (x, y, w, h, secondary caption, tint)
-BUTTONS = {label: (30 + i * 92, 400, 84, 40, None,
-                   AMBER if label == 'FUNCTION' else None)
-           for i, label in enumerate(KEY_ROW)}
-for _new, _old in SAME_PLACE.items():
-    BUTTONS[_new] = BUTTONS[_old]
-BUTTONS.update({
-    'STOP': (30, 470, 80, 46, None, None),
-    'PLAY': (120, 470, 80, 46, None, PLAY_C),
-    'RECORD': (210, 470, 80, 46, None, REC_C),
-})
-# The six pads, big enough to aim a velocity at.
-PADS = tuple('T%d' % (i + 1) for i in range(6))
-PAD_Y, PAD_H = 460, 120
-for _i, _label in enumerate(PADS):
-    BUTTONS[_label] = (330 + _i * 132, PAD_Y, 122, PAD_H, None, None)
-# Sixteen trig keys in one row.
-for _i in range(16):
-    BUTTONS[str(_i + 1)] = (30 + _i * 70, 640, 62, 64, None, None)
+# The key a label is drawn as, where the firmware's name is too long or not
+# what the key says.
+KEY_TEXT = {'FUNCTION': 'FUNC'}
 
-# The knobs right of the screen, two rows of seven, top row first: the
-# voice, then the effects and the track's swing and chance.
-KNOBS = {
-    'Model:Cycles': ('PITCH', 'DECAY', 'COLOR', 'SHAPE', 'SWEEP', 'CONTOUR',
-                     'LFO SPEED',
-                     'VOL+DIST', 'SWING', 'CHANCE', 'DELAY SEND',
-                     'DELAY TIME', 'REVERB SEND', 'REVERB SIZE'),
-    'Model:Samples': ('PITCH', 'DECAY', 'SMPL START', 'SMPL LENGTH', 'CUTOFF',
-                      'RESONANCE', 'LFO SPEED',
-                      'VOL+DIST', 'SWING/NUDGE', 'CHANCE/COND', 'DELAY SEND',
-                      'DELAY TIME', 'REVERB SEND', 'REVERB SIZE'),
+# Keys, by the Model:Cycles' names: label -> (x, y, w, h, legend, tint).
+# A legend is a tuple of (text, style) segments.
+_KW, _KH = 64, 40                    # a function key
+_COL = (50, 160, 270)                # the left block's three columns
+_ROW = (278, 362, 452, 553)          # ... and its four rows
+_MID_X, _MID_Y = 448, (118, 203, 288, 373)    # the column right of the screen
+BUTTONS = {
+    'BACK': (_COL[0], _ROW[0], _KW, _KH, (('PAD MENU', FUNC),), None),
+    'SETTINGS': (_COL[1], _ROW[0], _KW, _KH, (('TEMP SAVE', FUNC),), None),
+    'TEMPO': (_COL[2], _ROW[0], _KW, _KH, (('TAP BPM', FUNC),), None),
+    'RECORD': (_COL[0], _ROW[1], _KW, _KH, (('COPY', FUNC),), REC_C),
+    'PLAY': (_COL[1], _ROW[1], _KW, _KH, (('CLEAR', FUNC),), PLAY_C),
+    'STOP': (_COL[2], _ROW[1], _KW, _KH, (('PASTE', FUNC),), None),
+    'FUNCTION': (46, _ROW[2], 76, _KH, None, AMBER),
+    'RETRIG': (252, _ROW[2], 76, _KH, (('RETRIG MENU', FUNC),), None),
+    'PATTERN': (46, _ROW[3], 76, _KH, (('RELOAD PTN', FUNC),), None),
+    'TRACK': (252, _ROW[3], 76, _KH,
+              (('CTRL ALL', ALT), (' / ', SEP), ('TRK MENU', FUNC)), None),
+    'MACHINE': (_MID_X, _MID_Y[0], _KW, _KH, (('PRESET MENU', FUNC),), None),
+    'PUNCH': (_MID_X, _MID_Y[1], _KW, _KH, (('QUANTIZE', FUNC),), None),
+    'GATE': (_MID_X, _MID_Y[2], _KW, _KH, (('CLICK', FUNC),), None),
+    'LFO': (_MID_X, _MID_Y[3], _KW, _KH, (('LFO SETUP', FUNC),), None),
 }
-KNOB_X, KNOB_DX, KNOB_R = 738, 66, 22
-KNOB_Y = (140, 266)
+# The Model:Samples' keys in the same places. What FUNCTION does with them
+# is not known here, so they carry no legend.
+for _new, _old in SAME_PLACE.items():
+    BUTTONS[_old] = BUTTONS[_new][:4] + (None, None)
+
+# The six pads, big enough to aim a velocity at, with PAGE right of them.
+PADS = tuple('T%d' % (i + 1) for i in range(6))
+PAD_X, PAD_DX, PAD_W = 438, 100, 84
+PAD_Y, PAD_H = 532, 82
+for _i, _label in enumerate(PADS):
+    BUTTONS[_label] = (PAD_X + _i * PAD_DX, PAD_Y, PAD_W, PAD_H,
+                       (('BANK %s' % 'ABCDEF'[_i], ALT), (' / ', SEP),
+                        ('MUTE', FUNC)), None)
+BUTTONS['PAGE'] = (1051, _ROW[3], 70, _KH,
+                   (('FILL', ALT), (' / ', SEP), ('SCALE', FUNC)), None)
+
+# Sixteen trig keys in one row; 1, 5, 9 and 13 are marked, as on the
+# hardware, to count the beats by.
+TRIG_X, TRIG_DX, TRIG_Y, TRIG_W, TRIG_H = 42, 68, 660, 56, 50
+for _i in range(16):
+    BUTTONS[str(_i + 1)] = (TRIG_X + _i * TRIG_DX, TRIG_Y, TRIG_W, TRIG_H,
+                            None, None)
+BEAT_TRIGS = ('1', '5', '9', '13')
+
+# The knobs: three rows of four track-parameter knobs, then the column right
+# of them, top to bottom. Index i of a product's tuple is the same place on
+# both products.
+KNOBS = {
+    'Model:Cycles': ('PITCH', 'DECAY', 'COLOR', 'SHAPE',
+                     'SWEEP', 'CONTOUR', 'DELAY SEND', 'REVERB SEND',
+                     'LFO SPEED', 'VOL+DIST', 'SWING', 'CHANCE',
+                     'VOLUME', 'REVERB SIZE', 'DELAY TIME'),
+    'Model:Samples': ('PITCH', 'DECAY', 'SMPL START', 'SMPL LENGTH',
+                      'CUTOFF', 'RESONANCE', 'DELAY SEND', 'REVERB SEND',
+                      'LFO SPEED', 'VOL+DIST', 'SWING/NUDGE', 'CHANCE/COND',
+                      'VOLUME', 'REVERB SIZE', 'DELAY TIME'),
+}
+KNOB_X = (600, 722, 844, 966)
+KNOB_RIGHT_X = 1086
+KNOB_Y = (140, 268, 396)
+KNOB_R = 27
+LEVEL_DATA = (82, 150, 30)
+
+# What is written under a knob: its name, and its legend.
+KNOB_NAME = {'VOL+DIST': 'VOLUME + DIST', 'VOLUME': 'MAIN VOLUME',
+             'LEVEL/DATA': 'LEVEL / DATA', 'SWING/NUDGE': 'SWING / NUDGE',
+             'CHANCE/COND': 'CHANCE / COND'}
+KNOB_LEGEND = {
+    'LEVEL/DATA': (('TRIG', ALT), (' / ', SEP), ('PAN', FUNC)),
+    'SWING': (('NUDGE', ALT),),
+    'CHANCE': (('COND', ALT),),
+    'REVERB SIZE': (('REV TONE', FUNC),),
+    'DELAY TIME': (('DEL FEEDBACK', FUNC),),
+}
+
+# The screen, at the hardware's proportions beside the knobs.
+SCREEN_SCALE = 2
+SCREEN_X, SCREEN_Y = 162, 104
+
+# The 1:4 .. 4:4 page LEDs over PAGE, and a knob's LED left of its top.
+PAGE_LED_Y = 506
+PAGE_LED_S = 10
+KNOB_LED_S = 9
+
+# DIGIEMU_LED_PROBE: the unclaimed matrix LEDs, numbered, along the bottom.
+PROBE_Y = 740
 
 
 def encoders_for(order):
-    """-> {label: (x, y, r)}: VOLUME and LEVEL/DATA at the top left, `order`
-    in rows of seven right of the screen."""
-    out = {'VOLUME': dtpanel.MASTER_VOLUME, 'LEVEL/DATA': (90, 300, 28)}
+    """-> {label: (x, y, r)}: LEVEL/DATA at the top left, `order` (KNOBS) in
+    the grid of twelve and the column of three."""
+    out = {'LEVEL/DATA': LEVEL_DATA}
     for i, label in enumerate(order):
-        out[label] = (KNOB_X + (i % 7) * KNOB_DX, KNOB_Y[i // 7], KNOB_R)
+        if i < 12:
+            out[label] = (KNOB_X[i % 4], KNOB_Y[i // 4], KNOB_R)
+        else:
+            out[label] = (KNOB_RIGHT_X, KNOB_Y[i - 12], KNOB_R)
     return out
 
 
 def knob_label_lines(label):
-    """-> the lines a knob's name is drawn in: two words on two lines, and a
-    name with a slash broken after it -- seven knobs to a row leave about
-    64 px for a name."""
-    return label.replace(' ', '\n').replace('/', '/\n').split('\n')
+    """-> the lines a knob's name is drawn in: one line, as on the
+    hardware (the knobs are 122 px apart)."""
+    return [KNOB_NAME.get(label, label)]
+
+
+def legend_text(legend):
+    """-> a legend's segments as one string."""
+    return ''.join(text for text, _style in legend or ())
 
 
 def layout(name):
@@ -101,6 +189,26 @@ def layout(name):
     x, y, r = encoders['PITCH']
     buttons = dict(BUTTONS, PITCH=(x - 28, y + r + 6, 56, 18, None, None))
     return buttons, encoders
+
+
+def page_led_boxes(n=4):
+    """-> [(x0, y0, x1, y1)] of the `n` page LEDs, page 1 first, centred
+    over PAGE; each one's 'k:4' is written under it."""
+    x, _y, w, _h, _sub, _tint = BUTTONS['PAGE']
+    step = 22
+    left = x + w / 2 - step * (n - 1) / 2
+    s = PAGE_LED_S / 2
+    return [(left + i * step - s, PAGE_LED_Y - s, left + i * step + s,
+             PAGE_LED_Y + s) for i in range(n)]
+
+
+def knob_led_box(spec):
+    """-> (x0, y0, x1, y1) of the LED of the knob at `spec` (x, y, r): left
+    of its top, as on the hardware."""
+    x, y, r = spec
+    x1 = x - r - 6
+    y0 = y - r + 2
+    return (x1 - KNOB_LED_S, y0, x1, y0 + KNOB_LED_S)
 
 
 def _product(syx):
@@ -120,6 +228,8 @@ class ModelPanel(DigitaktPanel):
     BUTTONS = BUTTONS
     ENCODERS = {}
     SAMPLES = False
+    SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
+    SCREEN_SCALE = SCREEN_SCALE
 
     def __init__(self, snapshot, syx=None, **kw):
         dev = _product(syx)
@@ -137,18 +247,111 @@ class ModelPanel(DigitaktPanel):
         # VOLUME is the firmware's own encoder (see the module docstring).
         pass
 
+    # -- legends -------------------------------------------------------------
+    def _button_text(self, label):
+        return KEY_TEXT.get(label, label)[:13]
+
+    def _draw_legend(self, cx, top, legend):
+        """Draw `legend`'s segments centred on `cx`, their tops at `top`:
+        FUNCTION combinations underlined in amber, the rest grey."""
+        import tkinter.font as tkfont
+        c = self.canvas
+        font = tkfont.Font(root=self, family='Helvetica', size=8)
+        under = tkfont.Font(root=self, family='Helvetica', size=8,
+                            underline=True)
+        fonts = [(text, style, under if style == FUNC else font)
+                 for text, style in legend]
+        x = cx - sum(f.measure(text) for text, _s, f in fonts) / 2
+        for text, style, f in fonts:
+            c.create_text(x, top, text=text, anchor='nw', font=f,
+                          fill=FUNC_C if style == FUNC else DIM)
+            x += f.measure(text)
+
+    def _draw_caption(self, x, y, w, h, sub):
+        if isinstance(sub, str):
+            sub = ((sub, ALT),)
+        self._draw_legend(x + w / 2, y + h + 4, sub)
+
+    # -- controls ------------------------------------------------------------
     def _build_controls(self):
         super()._build_controls()
+        c = self.canvas
         # The knobs have no push switches to carry their names (PITCH's
         # switch is a key under its knob and carries PITCH), so the names are
-        # written under each knob (knob_label_lines).
-        c = self.canvas
+        # written under each knob, and a legend under that.
         for label, (x, y, r) in self.ENCODERS.items():
-            if label in self.enc_codes and label not in self.codes:
+            if label not in self.enc_codes:
+                continue
+            if label in self.codes:           # its push switch is its name
+                below = y + r + 26
+            else:
                 c.create_text(x, y + r + 4,
                               text='\n'.join(knob_label_lines(label)),
-                              fill=dtpanel.DIM, font=('Helvetica', 8),
+                              fill=TEXT, font=('Helvetica', 8, 'bold'),
                               justify='center', anchor='n')
+                below = y + r + 18
+            legend = KNOB_LEGEND.get(label)
+            if legend:
+                self._draw_legend(x, below, legend)
+        # The beat marks under trigs 1, 5, 9 and 13.
+        for label in BEAT_TRIGS:
+            spec = self.BUTTONS.get(label)
+            if spec and label in self.codes:
+                x, y, w, h = spec[:4]
+                line = c.create_line(x + w / 2 - 7, y + h - 12,
+                                     x + w / 2 + 7, y + h - 12, fill=DIM,
+                                     width=2)
+                self._bind_button(line, self.codes[label])
+        self._draw_knob_leds()
+        self._draw_led_probe()
+
+    def _draw_page_leds(self, dev):
+        """The 1:4 .. 4:4 LEDs over PAGE."""
+        leds = tuple(getattr(dev, 'page_leds', ()) or ())
+        c = self.canvas
+        for i, (led, box) in enumerate(zip(leds, page_led_boxes(len(leds)))):
+            sq = c.create_rectangle(*box, fill=LED_OFF, outline=EDGE)
+            c.create_text((box[0] + box[2]) / 2, box[3] + 2,
+                          text='%d:%d' % (i + 1, len(leds)), anchor='n',
+                          fill=DIM, font=('Helvetica', 7))
+            self.page_items.append((led, sq))
+
+    def _draw_knob_leds(self):
+        """Each track-parameter knob's LED, lit while its parameter is
+        locked on a trig."""
+        dev = getattr(self.emu, 'device', None)
+        names = {code: label for label, code in self.enc_codes.items()}
+        for led, code in (getattr(dev, 'knob_leds', None) or {}).items():
+            spec = self.ENCODERS.get(names.get(code))
+            if spec is None:
+                continue
+            sq = self.canvas.create_rectangle(*knob_led_box(spec),
+                                              fill=LED_OFF, outline=EDGE)
+            self.page_items.append((led, sq))
+
+    def _draw_led_probe(self):
+        """DIGIEMU_LED_PROBE=1: every matrix LED no key lights, numbered by
+        id, so what lights can be watched."""
+        if not os.environ.get('DIGIEMU_LED_PROBE'):
+            return
+        dev = getattr(self.emu, 'device', None)
+        if dev is None:
+            return
+        from emu.modelboard import LED_ROWS
+        # The page and knob LEDs are drawn here too, numbered, since their
+        # ids are what the probe checks.
+        claimed = set(getattr(dev, 'leds', {}))
+        free = [led for led in range(LED_ROWS * 8) if led not in claimed]
+        c = self.canvas
+        c.create_text(24, PROBE_Y, text='LED probe', anchor='w', fill=DIM,
+                      font=('Helvetica', 8))
+        for i, led in enumerate(free):
+            x = 100 + i * 30
+            sq = c.create_rectangle(x, PROBE_Y - 6, x + 12, PROBE_Y + 6,
+                                    fill=LED_OFF, outline=EDGE)
+            c.create_text(x + 6, PROBE_Y + 8, text=str(led), anchor='n',
+                          fill=DIM, font=('Helvetica', 7))
+            self.page_items.append((led, sq))
 
     def press(self, code, event=None):
         """A pad press carries its velocity: where on the pad it was."""

@@ -75,7 +75,8 @@ from unicorn.m68k_const import UC_M68K_REG_A7, UC_M68K_REG_PC, UC_M68K_REG_SR
 from emu.longrun import build, never_fake_set_posts, spin
 from emu.dtim import Dtims, Timers
 from emu import (audioout, config, device as devices, edma_sw, intfrc,
-                 midi, native, panel, panelin, panelleds, symbols)
+                 midi, modelboard, native, panel, panelin, panelleds,
+                 symbols)
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
 from emu.snapshot import _SnapshotUnpickler, save as save_snapshot
@@ -1326,8 +1327,11 @@ class Emulator(threading.Thread):
                 return
             self._led_from = panel.led_version
             lit = panel.lit()
+            # Every LED the matrix drives, not only the keys': the page and
+            # knob LEDs ([panel] page_leds, knob_leds) light from it too,
+            # and DIGIEMU_LED_PROBE shows the rest (emu/mdpanel.py).
             now = {led: (MODEL_LED if led in lit else (0, 0, 0))
-                   for led in self.device.leds}
+                   for led in range(modelboard.LED_ROWS * 8)}
             if now != self.leds:
                 self.leds = now
                 self.led_version += 1
