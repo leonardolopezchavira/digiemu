@@ -234,6 +234,10 @@ class DigitaktPanel(tk.Tk):
     # _wait_for_worker.
     STOP_TIMEOUT = 5.0
 
+    # A knob drawn in its own colours: label -> (fill, outline, mark). The
+    # rest are dark grey with a light mark.
+    KNOB_COLORS = {}
+
     # What makes this the Digitakt's window rather than another product's.
     # emu/dnpanel.py's DigitonePanel overrides these and nothing else of the
     # machinery: the emulator thread, input, LEDs, audio and shutdown are
@@ -721,9 +725,11 @@ class DigitaktPanel(tk.Tk):
             if spec is None:
                 continue
             x, y, r = spec
-            ring = c.create_oval(x - r, y - r, x + r, y + r, fill='#171b21',
-                                 outline='#3c444f', width=2)
-            mark = c.create_line(x, y - r + 6, x, y - 4, fill=TEXT, width=3)
+            fill, edge, tick = self.KNOB_COLORS.get(
+                label, ('#171b21', '#3c444f', TEXT))
+            ring = c.create_oval(x - r, y - r, x + r, y + r, fill=fill,
+                                 outline=edge, width=2)
+            mark = c.create_line(x, y - r + 6, x, y - 4, fill=tick, width=3)
             # No label drawn here: the push-switch button below the knob
             # carries the firmware's own name for it, so drawing one too
             # would print it twice.
