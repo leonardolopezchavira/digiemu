@@ -307,6 +307,14 @@ class _AudioQueueOut:
         """Queue one full block. -> False if abandoned (abort)."""
         if not hasattr(self, '_aq') or self._aq is None:
             return False
+        if self._started and self.queued() == 0:
+            # It ran dry. The queue's timeline kept running, so a block
+            # enqueued now is already late and plays out at once: the
+            # stream never builds a cushion again and every block after
+            # it is a dropout. Stopping restarts the timeline at the
+            # next block.
+            self._lib.AudioQueueStop(self._aq, True)
+            self._started = False
         i = self._free()
         while i is None and block:
             if abort is not None and abort():
