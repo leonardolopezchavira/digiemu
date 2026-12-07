@@ -76,7 +76,7 @@ from emu.longrun import build, never_fake_set_posts, spin
 from emu.dtim import Dtims, Timers
 from emu import (audioout, config, controller, device as devices, edma_sw,
                  intfrc, midi, modelboard, native, panel, panelin, panelleds,
-                 symbols)
+                 symbols, usbrpc)
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
 from emu.snapshot import _SnapshotUnpickler, save as save_snapshot
@@ -331,6 +331,10 @@ class Emulator(threading.Thread):
         self.midi_host = None
         self.midi_out = None
         self.midi_error = None
+        self._midi_name = midi_name
+        # The Model:Cycles' USB MIDI port, for Transfer and Elektroid
+        # (emu/usbrpc.py): made once the firmware is known to have one.
+        self.usb = None
         # A MIDI controller as a second panel (emu/controller.py): its
         # bindings are loaded by the window, which knows where they live.
         self.controller = controller.Controller(
@@ -845,6 +849,7 @@ class Emulator(threading.Thread):
                 self.audio_live = False
             if self.midi_out is not None:
                 self.midi_out.install(m)
+            self._start_usb(m)
             self._board = ev.get('modelboard')
             if self.patch_machine:
                 sys.path.insert(0, os.path.join(os.path.dirname(
@@ -1068,6 +1073,9 @@ class Emulator(threading.Thread):
         if self.midi_out is not None:
             self.midi_out.attach(m, pits.sources[0].ips)
             midi_events = (self.midi_out,)
+        if self.usb is not None:
+            self.usb.rpc.attach(m, pits.sources[0].ips)
+            midi_events += (self.usb.rpc,)
         if self._audio_sources:
             # The SSI clock starts at the timers' own instruction count, so
             # both share one clock from the first step.
@@ -1122,6 +1130,8 @@ class Emulator(threading.Thread):
                 self.midi_in.set_ips(n)
                 if self.midi_out is not None:
                     self.midi_out.set_ips(n)
+                if self.usb is not None:
+                    self.usb.rpc.set_ips(n)
                 print('[gui] ips -> %d at %d' % (n, self.stats['instrs']),
                       flush=True)
             pc = self._drain_input(m, profile, pc)
@@ -1443,7 +1453,41 @@ class Emulator(threading.Thread):
         out = self._live_out
         return 0 if out is None else out.queued() * 10
 
+    def _start_usb(self, m):
+        """Open the USB MIDI port (emu/usbrpc.py), for a window, when the
+        device file says where this firmware's USB hooks go.
+        DIGIEMU_USB=0 leaves it closed."""
+        if not self._midi_name or os.environ.get('DIGIEMU_USB') == '0':
+            return
+        cfg = usbrpc.config_for(self.device,
+                                getattr(self.firmware, 'sha256', None))
+        if cfg is None:
+            return
+        try:
+            port = usbrpc.UsbPort(cfg['port_name'], cfg['rpc_entry'],
+                                  cfg['usb_send'])
+        except OSError as exc:
+            print('[usb] no USB MIDI port: %s' % exc, flush=True)
+            return
+        port.rpc.install(m)
+        self.usb = port
+        print('[usb] USB MIDI port: %s' % cfg['port_name'], flush=True)
+        for problem in port.problems:
+            print('[usb] %s' % problem, flush=True)
+
     def _close_midi(self):
+        usb, self.usb = self.usb, None
+        if usb is not None:
+            try:
+                usb.close()
+            except Exception:                            # noqa: BLE001
+                pass
+            r = usb.rpc
+            if r.received:
+                print('[usb] in: %d bytes, %d delivered; out: %d bytes; '
+                      '%d requests relabelled as USB'
+                      % (r.received, r.delivered, r.replied, r.relabelled),
+                      flush=True)
         host, self.midi_host = self.midi_host, None
         if host is not None:
             try:

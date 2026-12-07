@@ -82,7 +82,7 @@ class Device:
                  sysex_id=None, os_stream_id=None, card_ekfs=True,
                  panel_kind=None, encoder_counts=1, ddr_bytes=None,
                  ui_card=None, straps=None, pads=None, encoder_labels=None,
-                 container_at=None):
+                 container_at=None, usb=None):
         self.name = name
         self.short = short
         # [card] ekfs: whether the +Drive carries an ekFS sample volume that
@@ -165,6 +165,9 @@ class Device:
         # name, for a product whose image has no name table the window can
         # read. Empty keeps the firmware's own.
         self.encoder_labels = dict(encoder_labels or {})
+        # [[usb]]: per firmware, where its USB MIDI hooks go and what the
+        # port is called (emu/usbrpc.py). Empty: no USB port.
+        self.usb = tuple(usb or ())
 
     def __repr__(self):
         return '<Device %s>' % self.name
@@ -277,7 +280,23 @@ def load(path):
         pads=_pads(panel, path),
         encoder_labels={int(k): str(v) for k, v in
                         panel.get('encoder_labels', {}).items()},
+        usb=_usb(raw.get('usb', ()), path),
     )
+
+
+def _usb(tables, where):
+    """[[usb]] -> [{'sha256', 'rpc_entry', 'usb_send', 'port_name'}]."""
+    out = []
+    for t in tables:
+        try:
+            out.append({'sha256': str(t['sha256']).lower(),
+                        'rpc_entry': int(t['rpc_entry']),
+                        'usb_send': int(t['usb_send']),
+                        'port_name': str(t['port_name'])})
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DeviceError('%s: [[usb]] needs sha256, rpc_entry, usb_send '
+                              'and port_name (%s)' % (where, exc)) from exc
+    return out
 
 
 def _pads(panel, where):
