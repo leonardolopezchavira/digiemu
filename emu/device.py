@@ -279,14 +279,18 @@ def load(path):
 
 
 def _usb(tables, where):
-    """[[usb]] -> [{'sha256', 'rpc_entry', 'usb_send', 'port_name'}]."""
+    """[[usb]] -> [{'sha256', 'rpc_entry', 'usb_send', 'port_name',
+    'release_header'}]; release_header is None when the table has none."""
     out = []
     for t in tables:
         try:
             out.append({'sha256': str(t['sha256']).lower(),
                         'rpc_entry': int(t['rpc_entry']),
                         'usb_send': int(t['usb_send']),
-                        'port_name': str(t['port_name'])})
+                        'port_name': str(t['port_name']),
+                        'release_header': (int(t['release_header'])
+                                           if 'release_header' in t
+                                           else None)})
         except (KeyError, TypeError, ValueError) as exc:
             raise DeviceError('%s: [[usb]] needs sha256, rpc_entry, usb_send '
                               'and port_name (%s)' % (where, exc)) from exc

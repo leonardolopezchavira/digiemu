@@ -1462,6 +1462,13 @@ class Emulator(threading.Thread):
             print('[usb] no USB MIDI port: %s' % exc, flush=True)
             return
         port.rpc.install(m)
+        if cfg.get('release_header') is not None and self.syx:
+            try:
+                version = usbrpc.seed_release_header(
+                    m.uc, cfg['release_header'], config.firmware(self.syx))
+                print('[usb] reports OS %s' % version, flush=True)
+            except (OSError, ValueError) as exc:
+                print('[usb] no release header: %s' % exc, flush=True)
         self.usb = port
         print('[usb] USB MIDI port: %s' % cfg['port_name'], flush=True)
         for problem in port.problems:
