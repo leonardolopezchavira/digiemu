@@ -386,6 +386,14 @@ class Emulator(threading.Thread):
         self._live_buf = bytearray()
         # The cushion the pacing holds the live queue at: LIVE_PREBUFFER_MS,
         # raised after a dropout and eased back once it is quiet again.
+        # DIGIEMU_LIVE_MS sets the cushion's floor (a shorter lag from a
+        # key or a controller to the sound, at more risk of a dropout).
+        try:
+            floor = int(os.environ.get('DIGIEMU_LIVE_MS', ''))
+        except ValueError:
+            floor = None
+        if floor is not None:
+            self.LIVE_PREBUFFER_MS = max(self.LIVE_BLOCK_MS, floor)
         self.live_target_ms = self.LIVE_PREBUFFER_MS
         self._live_calm_t = 0.0
         # Master Volume knob position (software gain on live output). 1.0
@@ -1441,8 +1449,11 @@ class Emulator(threading.Thread):
             self._audio_t, self._audio_mark = now, self.audio_frames
 
     # Audio queued before live output starts, and again after it runs dry:
-    # it absorbs the pacing's jitter (a Windows sleep can be 15 ms).
-    LIVE_PREBUFFER_MS = 80
+    # it absorbs the pacing's jitter. On a Mac 30 ms is as short as played
+    # well with a controller (20 dropped out while recording); elsewhere it
+    # stays 80 (a Windows sleep can be 15 ms). A dropout raises it for a
+    # while (LIVE_GROW_MS), and DIGIEMU_LIVE_MS sets it.
+    LIVE_PREBUFFER_MS = 30 if sys.platform == 'darwin' else 80
     # The live output's block. The emulator is paced to keep the queue at
     # live_target_ms (_run); its 40 blocks are only headroom.
     LIVE_BLOCK_MS = 10
