@@ -1628,6 +1628,7 @@ class MasterVolumeTest(unittest.TestCase):
             win = types.SimpleNamespace(
                 canvas=Canvas(), SAMPLES=cls.SAMPLES, _MV_MAX=cls._MV_MAX,
                 _MV_STEP=cls._MV_STEP, _rr=lambda *a, **kw: 0,
+                AUDIO_C=cls.AUDIO_C,
                 emu=types.SimpleNamespace(set_volume=lambda v: gains.append(v)),
                 player=types.SimpleNamespace(gain=1.0))
             for name in ('audio_toggle_mute', 'audio_play', 'audio_clear',

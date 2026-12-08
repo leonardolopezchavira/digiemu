@@ -181,6 +181,9 @@ CYCLES_THEME = {
     'LED_OFF_C': '#2c2d28', 'HEADER_C': '#8b8c88', 'WORDMARK_C': '#2a2b29',
     'KNOB_C': ('#6d6f71', '#55585a', '#a6a8aa'),
     'FUNC_LEGEND_C': '#3f403c',
+    # The Digitakt's bright amber and green wash out on grey: darker shades.
+    'AUDIO_C': '#2e2f2c',
+    'TINT_C': {AMBER: '#7a4a00', PLAY_C: '#13652d'},
 }
 
 # DIGIEMU_LED_PROBE: the unclaimed matrix LEDs, numbered, along the bottom.
