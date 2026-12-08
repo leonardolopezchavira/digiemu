@@ -65,21 +65,13 @@ if "$PY" - <<'PY' 2>/dev/null
 import sys, unicorn
 from emu import native
 uc = unicorn.Uc(unicorn.UC_ARCH_M68K, unicorn.UC_MODE_BIG_ENDIAN)
-sys.exit(0 if native.inline_available(uc) else 1)
+# The newest patch: a library built before it is built again.
+sys.exit(0 if native.panel_available(uc) else 1)
 PY
 then
   print "Already built."
 else
   print "Building it (a few minutes)..."
-  # Unicorn's configure wants pkg-config to exist, though it needs nothing
-  # from it: a stand-in that knows no packages will do.
-  if ! command -v pkg-config >/dev/null; then
-    stub=$(mktemp -d "${TMPDIR:-/tmp}/digiemu-pkgconfig.XXXXXX")
-    print '#!/bin/sh\ncase "$1" in --version) echo 0.29.2;; *) exit 1;; esac' \
-      > "$stub/pkg-config"
-    chmod +x "$stub/pkg-config"
-    export PATH="$stub:$PATH"
-  fi
   tools/install-patched-unicorn.sh || fail "the Unicorn engine did not build"
 fi
 

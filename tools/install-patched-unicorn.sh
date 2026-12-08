@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the m68k SR-read, code-hook CCR-sync, EMAC MAC-with-load and EMAC
 # fractional/signed-integer mode fixes, the fast-memory path, the digikit
-# accelerators, speed options and native timer, and the aarch64 host's constant-subtraction
+# accelerators, speed options, native timer and Model panel, and the aarch64 host's constant-subtraction
 # fix (see patches/README.md) from official Unicorn 2.1.4.
 #
 # UNICORN_GIT=PATH clones from a local Unicorn repository instead of GitHub
@@ -22,6 +22,7 @@ patches=(
   "$root/patches/unicorn-2.1.4-tcg-aarch64-addsub2.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-timer.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-inline-budget.patch"
+  "$root/patches/unicorn-2.1.4-m68k-digikit-panel.patch"
 )
 patch_shas=(
   56de71acf2adbd5ca2f448095478e65e49fd79d378aeb5b5e4217d2c90f52f4e
@@ -33,6 +34,7 @@ patch_shas=(
   42e7ebca72efd671f6ed1e012bd5284d8bf0c99a6308c82ddef21e0951aee96e
   b018b311e9a2cf82ddea6a011293f9fcfd69b1e1892309b70cccdecc21e8dcbe
   22a23b18dd4878d703bd69f5c252ef35f4bf9a75774f3a9f33394a9171a9e37d
+  cd7c7c3164fe50e956c3bb2ff405931bf9570ad22ae149fc27236e8a625c6f82
 )
 source=${UNICORN_GIT:-https://github.com/unicorn-engine/unicorn.git}
 python=${PYTHON:-$root/.venv/bin/python}
@@ -101,6 +103,17 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/digitakt2-unicorn.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+
+# Unicorn's configure wants pkg-config to exist, though it needs nothing from
+# it; without one (a stock Mac) it stops early, never sets CONFIG_INT128, and
+# Apple clang then fails in int128.h. A stand-in that knows no packages will do.
+if ! command -v pkg-config >/dev/null; then
+  mkdir -p "$work/bin"
+  printf '#!/bin/sh\ncase "$1" in --version) echo 0.29.2;; *) exit 1;; esac\n' \
+    >"$work/bin/pkg-config"
+  chmod +x "$work/bin/pkg-config"
+  export PATH="$work/bin:$PATH"
+fi
 
 git clone --quiet --branch 2.1.4 --depth 1 "$source" "$work/src"
 [[ $(git -C "$work/src" rev-parse HEAD) == "$commit" ]] || {

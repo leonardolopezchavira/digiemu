@@ -30,7 +30,8 @@ class StubOut:
     """Stands in for audioout.WaveOut: drains at the device rate in wall
     time, and drops what overflows its buffers, like the real one."""
 
-    def __init__(self, rate, channels, buffers=40, block_ms=10):
+    def __init__(self, rate, channels, buffers=40, block_ms=10,
+                 low_latency=False):
         self.rate, self.block_ms, self.cap = rate, block_ms, buffers
         self.bytes = self.dropped = 0
         self.t0, self.fed = None, 0.0
