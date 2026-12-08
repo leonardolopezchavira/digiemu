@@ -1463,26 +1463,6 @@ class ModelPanelLayoutTest(unittest.TestCase):
                          (self.md.KNOB_RIGHT_X, self.md.KNOB_Y[0]))
 
 
-class ModelTextureTest(unittest.TestCase):
-    """The Cycles' grain is a static tile; the Samples stays flat."""
-
-    def test_grain_tile_is_a_ppm_around_the_case_colour(self):
-        from emu import mdpanel
-        data = mdpanel.grain_ppm('#979893', size=8)
-        head = b'P6 8 8 255\n'
-        self.assertTrue(data.startswith(head))
-        px = data[len(head):]
-        self.assertEqual(len(px), 8 * 8 * 3)
-        self.assertEqual(data, mdpanel.grain_ppm('#979893', size=8))
-        for v, base in zip(px, b'\x97\x98\x93' * 64):
-            self.assertLessEqual(abs(v - base), 17)
-
-    def test_only_the_cycles_theme_turns_it_on(self):
-        from emu import mdpanel
-        self.assertFalse(mdpanel.ModelPanel.TEXTURE)
-        self.assertTrue(mdpanel.CYCLES_THEME['TEXTURE'])
-
-
 class ModelKnobPushTest(unittest.TestCase):
     """A click on LEVEL/DATA is a push of the select switch; a drag is not."""
 

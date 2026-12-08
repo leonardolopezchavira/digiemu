@@ -49,9 +49,7 @@ sample put in /incoming is in the sample browser after the rebuild.
     uv run python -m emu.mdpanel [snapshot] [--syx PATH]
                                  [--save-on-exit PATH] [--no-audio] [--app]
 """
-import math
 import os
-import random
 import sys
 
 from emu import config, dtpanel
@@ -174,25 +172,6 @@ CYCLES_KNOB_COLORS = {
     'DELAY TIME': ('#a08f8d', '#b3a4a2', '#5d5352'),
 }
 
-GRAIN_TILE = 160          # px; Tk repeats it over the case, no seam shows
-KNURLS = 28               # ridges round a knob's rim
-
-
-def grain_ppm(base, size=GRAIN_TILE, seed=7):
-    """A square of powder-coat grain around the colour base ('#rrggbb'),
-    as binary PPM: fine noise plus the odd darker fleck. Seeded, so every
-    window looks the same."""
-    rgb = [int(base[i:i + 2], 16) for i in (1, 3, 5)]
-    rnd = random.Random(seed)
-    out = bytearray(b'P6 %d %d 255\n' % (size, size))
-    for _ in range(size * size):
-        d = rnd.randint(-5, 5)
-        if rnd.random() < 0.02:
-            d -= 12
-        out += bytes(max(0, min(255, v + d)) for v in rgb)
-    return bytes(out)
-
-
 # The Model:Cycles' light grey case, colours taken from a photo of the
 # hardware: DigitaktPanel's panel colours (its dialogs stay dark).
 CYCLES_THEME = {
@@ -202,7 +181,6 @@ CYCLES_THEME = {
     'LED_OFF_C': '#2c2d28', 'HEADER_C': '#8b8c88', 'WORDMARK_C': '#2a2b29',
     'KNOB_C': ('#6d6f71', '#55585a', '#a6a8aa'),
     'FUNC_LEGEND_C': '#3f403c',
-    'TEXTURE': True,
     # The Digitakt's bright amber and green wash out on grey: darker shades.
     'AUDIO_C': '#2e2f2c',
     'TINT_C': {AMBER: '#7a4a00', PLAY_C: '#13652d'},
@@ -301,51 +279,9 @@ class ModelPanel(DigitaktPanel):
         self.BUTTONS, self.ENCODERS = layout(name)
         super().__init__(snapshot, syx=syx, **kw)
 
-    TEXTURE = False         # draw CYCLES_THEME's case grain and knurls
-
     def _draw_master_volume(self):
         # VOLUME is the firmware's own encoder (see the module docstring).
         pass
-
-    def _draw_chrome(self):
-        if self.TEXTURE:
-            self._draw_grain()
-        super()._draw_chrome()
-
-    def _draw_grain(self):
-        """The case's grain: one photo image under everything, drawn once.
-        Nothing redraws it on purpose; Tk only repaints the strip under a
-        key, knob or LED that changes, as it does over the flat colour."""
-        import tkinter as tk
-        tile = tk.PhotoImage(master=self, data=grain_ppm(self.BG_C),
-                             format='ppm')
-        self._grain = tk.PhotoImage(master=self, width=self.PANEL_W,
-                                    height=self.PANEL_H)
-        # Tk's copy tiles the source over a larger -to box.
-        self.tk.call(self._grain, 'copy', tile, '-to', 0, 0,
-                     self.PANEL_W, self.PANEL_H)
-        item = self.canvas.create_image(0, 0, image=self._grain, anchor='nw',
-                                        state='disabled')
-        self.canvas.tag_lower(item)
-
-    def _draw_knurls(self):
-        """Ridges round each knob's rim, like the hardware's grip. They
-        are disabled items: the mouse goes through them to the knob."""
-        c = self.canvas
-        for label, code in self.enc_codes.items():
-            spec = self.ENCODERS.get(label)
-            state = self.enc_items.get(code)
-            if spec is None or not state:
-                continue
-            x, y, r = spec
-            edge = self.KNOB_COLORS.get(label, self.KNOB_C)[1]
-            for i in range(KNURLS):
-                a = 2 * math.pi * i / KNURLS
-                ca, sa = math.cos(a), math.sin(a)
-                c.create_line(x + (r - 4) * ca, y + (r - 4) * sa,
-                              x + (r - 1) * ca, y + (r - 1) * sa,
-                              fill=edge, width=1, state='disabled')
-            c.tag_raise(state[1])          # the pointer mark stays on top
 
     # -- legends -------------------------------------------------------------
     def _button_text(self, label):
@@ -404,8 +340,6 @@ class ModelPanel(DigitaktPanel):
                                      fill=self.DIM_C,
                                      width=2)
                 self._bind_button(line, self.codes[label])
-        if self.TEXTURE:
-            self._draw_knurls()
         self._draw_knob_leds()
         self._draw_led_probe()
         self._bind_knob_pushes()
