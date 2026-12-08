@@ -419,13 +419,22 @@ class Controller:
         self._changed()
 
 
+# A key named as a knob is that knob's push switch. The Models' firmware
+# calls the LEVEL/DATA knob's push "PITCH" (emu/mdpanel.py KNOB_PUSH).
+KEY_ALIASES = {'model': {'PITCH': 'DATA PUSH'}}
+
+
 def panel_controls(device):
     """-> {name: (kind, code)} for `device`'s window: its encoders, its pads
     and its other keys, by the names the window shows."""
     if device is None:
         return {}
     out = {}
+    knobs = set((getattr(device, 'encoder_labels', None) or {}).values())
+    aliases = KEY_ALIASES.get(getattr(device, 'panel_kind', None), {})
     for code, name in (getattr(device, 'labels', None) or {}).items():
+        if name in knobs:             # a knob's push switch, named as it
+            name = aliases.get(name, name + ' PUSH')
         out[name] = (PAD if code in (getattr(device, 'pads', None) or {})
                      else KEY, code)
     for code, name in (getattr(device, 'encoder_labels', None) or {}).items():

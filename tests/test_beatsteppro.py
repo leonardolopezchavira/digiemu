@@ -29,7 +29,7 @@ class LayoutTest(unittest.TestCase):
             made = {b.target for b in beatsteppro.bindings(
                 controller.panel_controls(dev))}
             left = set(controller.panel_controls(dev)) - made
-            self.assertEqual(left, {'SETTINGS', 'TEMPO'}, name)
+            self.assertEqual(left, {'SETTINGS', 'TEMPO', 'DATA PUSH'}, name)
 
     def test_encoders_relative_both_ways(self):
         _ctl, sent = play(model('Model:Cycles'),
