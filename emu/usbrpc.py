@@ -48,6 +48,9 @@ HEADER = bytes([0xF0, 0x00, 0x20, 0x3C, 0x10, 0x00])
 DIN_INTERFACES = (8, 0x10)
 USB_INTERFACE = 2
 CHUNK = 512                    # bytes per delivery: 1 KB overflowed a buffer
+# DIGIEMU_USB_LOG=1: one line per message each way (sequence, opcode, sizes),
+# to see where a tool's exchange stops.
+LOG = os.environ.get('DIGIEMU_USB_LOG', '') not in ('', '0')
 GAP_S = 0.005                  # emulated seconds between deliveries
 
 
@@ -117,6 +120,8 @@ class UsbRpc:
             if 0 < n <= 0x10000:
                 out = bytes(uc.mem_read(buf, n))
                 self.replied += len(out)
+                if LOG:
+                    _log('out', out)
                 self._reply(out)
 
         uc.hook_add(UC_HOOK_CODE, gate, begin=self.rpc_entry,
@@ -127,6 +132,8 @@ class UsbRpc:
 
     # -- what a tool sends ------------------------------------------------------
     def put(self, data):
+        if LOG:
+            _log('in ', data)
         with self._lock:
             self._pending.append(bytes(data))
             self.received += len(data)
@@ -233,6 +240,24 @@ def response(sysex):
     if not sysex.startswith(HEADER) or not sysex.endswith(b'\xf7'):
         return None
     return decode(sysex[len(HEADER):-1])
+
+
+def describe(sysex):
+    """-> one line about a SysEx message for DIGIEMU_USB_LOG: its size, and
+    for the file protocol its sequence number, opcode and decoded size, with
+    the first decoded bytes after the opcode."""
+    sysex = bytes(sysex)
+    body = response(sysex)
+    if body is None or len(body) < 5:
+        return '%d bytes, not the file protocol: %s' % (
+            len(sysex), sysex[:16].hex())
+    seq = struct.unpack('>H', body[:2])[0]
+    return 'seq %d op 0x%02x, %d bytes (%d decoded): %s' % (
+        seq, body[4], len(sysex), len(body), body[5:29].hex())
+
+
+def _log(what, sysex):
+    print('[usb] %s %s' % (what, describe(sysex)), flush=True)
 
 
 def describe_ping(body):

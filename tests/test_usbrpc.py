@@ -108,6 +108,15 @@ class FramingTest(unittest.TestCase):
         self.assertIsNone(usbrpc.response(b'\xf0\x7e\x00\x06\x01\xf7'))
 
 
+class DescribeTest(unittest.TestCase):
+    def test_a_request_and_other_sysex(self):
+        line = usbrpc.describe(usbrpc.request(7, (0x40, 1, 2)))
+        self.assertTrue(line.startswith('seq 7 op 0x40, '), line)
+        self.assertIn('0102', line)
+        self.assertIn('not the file protocol',
+                      usbrpc.describe(b'\xf0\x7e\x00\xf7'))
+
+
 class DeviceFileTest(unittest.TestCase):
     def test_the_models_1_13_have_a_usb_port(self):
         here = os.path.join(os.path.dirname(os.path.dirname(
