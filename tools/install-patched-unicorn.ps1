@@ -37,7 +37,9 @@ $patches = @(
   @{ Path = Join-Path $root 'patches\unicorn-2.1.4-m68k-digikit-speed.patch'
      Sha  = '9560613223502656e82adc1ecc36d5d8486995bed13ea8ddad168f8c4558a799' },
   @{ Path = Join-Path $root 'patches\unicorn-2.1.4-tcg-aarch64-addsub2.patch'
-     Sha  = '42e7ebca72efd671f6ed1e012bd5284d8bf0c99a6308c82ddef21e0951aee96e' }
+     Sha  = '42e7ebca72efd671f6ed1e012bd5284d8bf0c99a6308c82ddef21e0951aee96e' },
+  @{ Path = Join-Path $root 'patches\unicorn-2.1.4-m68k-digikit-timer.patch'
+     Sha  = 'b018b311e9a2cf82ddea6a011293f9fcfd69b1e1892309b70cccdecc21e8dcbe' }
 )
 $python = if ($env:PYTHON) { $env:PYTHON } else { Join-Path $root '.venv\Scripts\python.exe' }
 

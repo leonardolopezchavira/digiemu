@@ -1,6 +1,6 @@
 # Patches
 
-Seven diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Eight diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -20,6 +20,7 @@ order, each against the tree with the ones before it applied:
   `helper.h` and `translate.c`, `qemu/tcg/tcg-op.c`, and appends to `uc.c`.
 - `unicorn-2.1.4-tcg-aarch64-addsub2.patch` touches
   `qemu/tcg/aarch64/tcg-target.inc.c`.
+- `unicorn-2.1.4-m68k-digikit-timer.patch` appends to `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -30,7 +31,11 @@ took 11.3 s of wall time instead of 1.26 s (WSL, 2026-09-23). The speed patch
 is optional in the same way: without it the audio and CPU state are the same
 byte for byte, at about two thirds of the speed. The seventh is a correctness
 fix for aarch64 hosts (Apple silicon, Linux on Arm) and changes nothing on
-others.
+others. The eighth is speed again, and optional: it folds one periodic
+interrupt (the Models' PIT3, about 5,900 ticks a second) into the native
+block budget, so its ticks take no step boundary and no Python call
+(`emu/native.py`, `Pits.use_native`). On the Model:Cycles window it took a
+free-running M1 from 111% to 131% of real time (2026-12-07).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

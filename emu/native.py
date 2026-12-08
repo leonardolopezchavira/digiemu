@@ -48,6 +48,18 @@ class Budget(ctypes.Structure):
     _fields_ = [('left', ctypes.c_int64), ('blocks', ctypes.c_int64)]
 
 
+class Timer(ctypes.Structure):
+    """Mirror of struct uc_digikit_timer (checked against its C size)."""
+    _fields_ = [('clock', ctypes.c_double), ('next', ctypes.c_double),
+                ('period', ctypes.c_double), ('vbr', ctypes.c_uint32),
+                ('vec', ctypes.c_uint32), ('icr', ctypes.c_uint32),
+                ('imr', ctypes.c_uint32), ('src', ctypes.c_uint32),
+                ('tramp', ctypes.c_uint32), ('stride', ctypes.c_uint32),
+                ('pending', ctypes.c_uint32), ('deferred', ctypes.c_uint32),
+                ('pad', ctypes.c_uint32), ('fired', ctypes.c_uint64),
+                ('missed', ctypes.c_uint64)]
+
+
 class Edma(ctypes.Structure):
     """Mirror of struct uc_digikit_edma (checked against its C size)."""
     _fields_ = [('tcd_base', ctypes.c_uint32),
@@ -79,6 +91,11 @@ _add_budget = _fn('uc_digikit_add_budget_hook', ctypes.c_int,
 _edma_install = _fn('uc_digikit_edma_install', ctypes.c_int,
                     [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
                      ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(Edma)])
+_add_budget_timer = _fn('uc_digikit_add_budget_timer_hook', ctypes.c_int,
+                        [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                         ctypes.POINTER(Budget), ctypes.POINTER(Timer),
+                         ctypes.c_void_p])
+_timer_size = _fn('uc_digikit_timer_size', ctypes.c_size_t, [])
 _edma_size = _fn('uc_digikit_edma_size', ctypes.c_size_t, [])
 _hook_del = _fn('uc_hook_del', ctypes.c_int, [ctypes.c_void_p, ctypes.c_size_t])
 _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
@@ -98,6 +115,15 @@ def _handle(uc):
 
 def budget_available(uc):
     return _add_budget is not None and _handle(uc) is not None
+
+
+def timer_available(uc):
+    """-> True when this library can count and deliver a periodic interrupt
+    inside the block budget (patches/unicorn-2.1.4-m68k-digikit-timer.patch).
+    """
+    return (_add_budget_timer is not None and _handle(uc) is not None
+            and _timer_size is not None
+            and _timer_size() == ctypes.sizeof(Timer))
 
 
 def edma_available(uc):
@@ -137,6 +163,25 @@ class NativeBudget:
                           ctypes.byref(self.state))
         if err:
             raise RuntimeError('uc_digikit_add_budget_hook failed: %d' % err)
+
+
+class NativeBudgetTimer:
+    """The block budget with one native periodic interrupt folded in (see
+    emu/pit.py, Pits.use_native). `state` is the budget, as NativeBudget's;
+    `timer` the interrupt. Keep the object alive."""
+
+    def __init__(self, uc):
+        self.state = Budget()
+        self.timer = Timer()
+        self.timer.next = -1.0
+        self._pair = (ctypes.c_void_p * 2)()
+        self.hook = ctypes.c_size_t()
+        err = _add_budget_timer(_handle(uc), ctypes.byref(self.hook),
+                                ctypes.byref(self.state),
+                                ctypes.byref(self.timer), self._pair)
+        if err:
+            raise RuntimeError('uc_digikit_add_budget_timer_hook failed: %d'
+                               % err)
 
 
 class NativeEdma:

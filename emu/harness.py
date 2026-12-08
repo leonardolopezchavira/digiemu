@@ -729,6 +729,32 @@ class Machine:
         self.srtrap = addr
         return addr
 
+    def install_srtrap_rts(self):
+        """Trampolines for a native interrupt delivery (emu/native.py's
+        timer), after the Python ones in the same page. -> the level-0 slot.
+
+        The same entry as install_srtrap's, for a frame that also carries the
+        handler: native code cannot set `_srtrap_target`, so it pushes the
+        handler between the scratch d0 and the frame, and the slot ends in an
+        `rts` that pops it -- no hook, and no flags touched after `move.w
+        d0,sr` (rts, movem and lea leave the CCR alone). Frame, from A7:
+        d0, handler, format/vector, SR (filled in here), PC.
+        """
+        if self.srtrap is None:
+            raise RuntimeError('install_srtrap first')
+        base = self.srtrap + SRTRAP_SLOTS * SRTRAP_STRIDE
+        for slot in range(8):
+            code = (b'\x40\xc0'                              # move.w sr,d0
+                    b'\x3f\x40\x00\x0a'                      # move.w d0,$a(a7)
+                    + b'\x02\x80' + struct.pack('>I', 0x0000F8FF)  # andi.l
+                    + b'\x00\x80' + struct.pack('>I', 0x2000 | (slot << 8))
+                    + b'\x46\xc0'                            # move.w d0,sr
+                    b'\x4c\xef\x00\x01\x00\x00'              # movem.l $0(a7),d0
+                    b'\x4f\xef\x00\x04'                      # lea.l $4(a7),a7
+                    b'\x4e\x75')                             # rts
+            self.uc.mem_write(base + slot * SRTRAP_STRIDE, code)
+        return base
+
     def _srtrap_exit(self, uc, addr, size, data):
         """Leave the trampoline for the handler the last raise_vector chose.
 

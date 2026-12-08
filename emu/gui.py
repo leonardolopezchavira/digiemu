@@ -72,7 +72,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from unicorn import UcError
 from unicorn.m68k_const import UC_M68K_REG_A7, UC_M68K_REG_PC, UC_M68K_REG_SR
-from emu.longrun import build, never_fake_set_posts, spin
+from emu.longrun import (attach_native_timer, build, never_fake_set_posts,
+                         spin)
 from emu.dtim import Dtims, Timers
 from emu import (audioout, config, device as devices, edma_sw, intfrc,
                  midi, native, panel, panelin, panelleds, symbols)
@@ -1053,6 +1054,14 @@ class Emulator(threading.Thread):
                   'image; falling back to reading the framebuffer at an '
                   'arbitrary moment, which may tear', flush=True)
         self._pits = pits
+        # The busiest timer (PIT3 on the Models: thousands of ticks a second)
+        # counted and delivered inside the native block budget, so it costs
+        # neither a step boundary nor a Python call. DIGIEMU_NATIVE_TIMER=0
+        # keeps it in Python.
+        if (self.fast is True and isinstance(pits.sources[0], Pits)
+                and os.environ.get('DIGIEMU_NATIVE_TIMER') != '0'):
+            if attach_native_timer(m, pits.sources[0], 3):
+                print('[gui] PIT3 runs natively', flush=True)
         # MIDI in rides the same instruction clock, byte by byte on emulated
         # time (MidiIn's docstring), rather than at chunk boundaries.
         self.midi_in.attach(m, pits.sources[0].ips)
