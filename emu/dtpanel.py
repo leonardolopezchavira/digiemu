@@ -246,6 +246,8 @@ class DigitaktPanel(tk.Tk):
     LIT_TEXT_C = BG                  # on a key lit brighter than LED_MIX
     HEADER_C, WORDMARK_C = '#101318', '#f2f5f9'
     KNOB_C = ('#171b21', '#3c444f', TEXT)
+    AUDIO_C = DIM                    # the AUDIO status line in the header
+    TINT_C = {}                      # a key's tint -> this panel's own shade
 
     # What makes this the Digitakt's window rather than another product's.
     # emu/dnpanel.py's DigitonePanel overrides these and nothing else of the
@@ -400,7 +402,7 @@ class DigitaktPanel(tk.Tk):
         # From x=240, past the wordmark: at 536 the live status ('AUDIO
         # LIVE · 110 ms buffered · ...') ran under the MUTE button.
         self.audio_text = c.create_text(240, 36, text='AUDIO  starting',
-                                        fill=DIM, font=('Helvetica', 10),
+                                        fill=self.AUDIO_C, font=('Helvetica', 10),
                                         anchor='w')
         self.audio_btns = {}
         for name, x, w, fn in (('MUTE', 708, 58, self.audio_toggle_mute),
@@ -700,6 +702,7 @@ class DigitaktPanel(tk.Tk):
                 overflow.append((label, code))
                 continue
             x, y, w, h, sub, tint = spec
+            tint = self.TINT_C.get(tint, tint)
             rect = self._rr(x, y, w, h, 7, fill=self.FACE_C, outline=self.EDGE_C)
             txt = c.create_text(x + w / 2, y + h / 2,
                                 text=self._button_text(label),
