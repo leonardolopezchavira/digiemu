@@ -1458,12 +1458,12 @@ class Emulator(threading.Thread):
     # Audio queued before live output starts, and again after it runs dry:
     # it absorbs the pacing's jitter. On a Mac the output is low_latency
     # (audioout._AudioQueueOut): no block of audio waits unsent and the
-    # queue is measured to the sample, so this is the whole cushion. 20 ms
-    # there holds what 30 ms of whole blocks did, which was as short as
-    # played well with a controller (20 of whole blocks dropped out while
-    # recording). Elsewhere it stays 80 (a Windows sleep can be 15 ms). A
+    # queue is measured to the sample, so this is the whole cushion. 40 ms
+    # there plays through real speakers without dropouts on an M1; at 20 ms
+    # the output ran dry about every 20 s although the emulator kept real
+    # time. Elsewhere it stays 80 (a Windows sleep can be 15 ms). A
     # dropout raises it for a while (LIVE_GROW_MS); DIGIEMU_LIVE_MS sets it.
-    LIVE_PREBUFFER_MS = 20 if sys.platform == 'darwin' else 80
+    LIVE_PREBUFFER_MS = 40 if sys.platform == 'darwin' else 80
     # The live output's block. The emulator is paced to keep the queue at
     # live_target_ms (_run); its 40 blocks are only headroom.
     LIVE_BLOCK_MS = 10
