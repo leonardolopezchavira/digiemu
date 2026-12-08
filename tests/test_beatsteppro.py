@@ -23,13 +23,13 @@ def play(dev, messages):
 
 
 class LayoutTest(unittest.TestCase):
-    def test_every_control_but_settings_and_tempo(self):
+    def test_every_control_but_settings_tempo_and_retrig(self):
         for name in ('Model:Cycles', 'Model:Samples'):
             dev = model(name)
             made = {b.target for b in beatsteppro.bindings(
                 controller.panel_controls(dev))}
             left = set(controller.panel_controls(dev)) - made
-            self.assertEqual(left, {'SETTINGS', 'TEMPO', 'DATA PUSH'}, name)
+            self.assertEqual(left, {'SETTINGS', 'TEMPO', 'RETRIG'}, name)
 
     def test_encoders_relative_both_ways(self):
         _ctl, sent = play(model('Model:Cycles'),
@@ -44,12 +44,14 @@ class LayoutTest(unittest.TestCase):
             (0x9F, 60, 100), (0x8F, 60, 0),      # step 1 -> trig 1
             (0x9F, 37, 90), (0x8F, 37, 0),       # pad 2 -> T1, velocity
             (0x9F, 44, 127), (0x9F, 44, 0),      # pad 9 -> FUNCTION
+            (0x9F, 46, 127), (0x8F, 46, 64),     # pad 11 -> DATA PUSH
             (0xB0, 54, 127), (0xB0, 54, 0),      # PLAY: a tap, no release
         ])
         self.assertEqual(sent, [
             ('press', 16, 0), ('release', 16, 0),
             ('press', 33, 90), ('release', 33, 0),
             ('press', 1, 0), ('release', 1, 0),
+            ('press', 32, 0), ('release', 32, 0),
             ('press', 10, 0), ('release', 10, 0)])
 
     def test_samples_names(self):

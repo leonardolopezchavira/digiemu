@@ -10,8 +10,9 @@ the Models' panel:
   DELAY TIME (the column right of the knobs, top to bottom);
 - its 16 step buttons are the 16 trig keys;
 - its bottom row of pads is TRACK, T1..T6 and PAGE;
-- its top row of pads is FUNCTION, PATTERN, RETRIG, BACK, MACHINE, PUNCH,
-  GATE and LFO (SETTINGS and TEMPO stay on the window);
+- its top row of pads is FUNCTION, PATTERN, DATA PUSH (pressing the
+  LEVEL/DATA knob), BACK, MACHINE, PUNCH, GATE and LFO (RETRIG, SETTINGS
+  and TEMPO stay on the window);
 - its STOP, PLAY and RECORD are the Models' STOP, PLAY and RECORD.
 
 (On the Model:Samples the same places are its own knobs and keys: COLOR is
@@ -60,7 +61,7 @@ STEPS = tuple((KEY, 16 + i) for i in range(16))                # trigs 1..16
 PADS = (                       # pads 1..8 (bottom row), 9..16 (top row)
     (KEY, 2), (PAD, 33), (PAD, 34), (PAD, 35), (PAD, 36), (PAD, 37),
     (PAD, 38), (KEY, 15),                  # TRACK, T1..T6, PAGE
-    (KEY, 1), (KEY, 3), (KEY, 4), (KEY, 12),   # FUNCTION PATTERN RETRIG BACK
+    (KEY, 1), (KEY, 3), (KEY, 32), (KEY, 12),  # FUNCTION PATTERN DATA PUSH BACK
     (KEY, 5), (KEY, 6), (KEY, 7), (KEY, 8))    # MACHINE PUNCH GATE LFO
 
 
