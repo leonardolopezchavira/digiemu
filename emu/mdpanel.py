@@ -8,7 +8,8 @@ module places the Models' controls where the hardware has them:
   TEMPO, then RECORD, PLAY and STOP, then FUNCTION and RETRIG, then
   PATTERN and TRACK.
 - A column of four keys right of the screen: MACHINE, PUNCH, GATE and LFO
-  (WAVE, LOOP, FLIP and LFO on the Model:Samples).
+  (WAVE, LOOP, REVERSE and LFO on the Model:Samples, whose firmware calls
+  REVERSE FLIP).
 - Twelve parameter knobs in three rows of four, each with its LED, and a
   column of three right of them: VOLUME, REVERB SIZE and DELAY TIME.
 - The six pads in a row with PAGE right of them, the four pattern-page LEDs
@@ -67,7 +68,9 @@ SAME_PLACE = {'MACHINE': 'WAVE', 'PUNCH': 'LOOP', 'GATE': 'FLIP'}
 
 # The key a label is drawn as, where the firmware's name is too long or not
 # what the key says.
-KEY_TEXT = {'FUNCTION': 'FUNC'}
+KEY_TEXT = {'FUNCTION': 'FUNC',
+            # The Model:Samples' reverse key: the firmware calls it FLIP.
+            'FLIP': 'REVERSE'}
 
 # Keys, by the Model:Cycles' names: label -> (x, y, w, h, legend, tint).
 # A legend is a tuple of (text, style) segments.
@@ -92,10 +95,12 @@ BUTTONS = {
     'GATE': (_MID_X, _MID_Y[2], _KW, _KH, (('CLICK', FUNC),), None),
     'LFO': (_MID_X, _MID_Y[3], _KW, _KH, (('LFO SETUP', FUNC),), None),
 }
-# The Model:Samples' keys in the same places. What FUNCTION does with them
-# is not known here, so they carry no legend.
+# The Model:Samples' keys in the same places, with their own FUNCTION
+# legends, as its panel prints them: FUNCTION + WAVE opens SWING ALL, LOOP
+# QUANTIZE and FLIP (REVERSE on the panel and in the manual) CLICK.
+SAMPLES_LEGEND = {'WAVE': 'SWING ALL', 'LOOP': 'QUANTIZE', 'FLIP': 'CLICK'}
 for _new, _old in SAME_PLACE.items():
-    BUTTONS[_old] = BUTTONS[_new][:4] + (None, None)
+    BUTTONS[_old] = BUTTONS[_new][:4] + (((SAMPLES_LEGEND[_old], FUNC),), None)
 
 # The six pads, big enough to aim a velocity at, with PAGE right of them.
 PADS = tuple('T%d' % (i + 1) for i in range(6))
@@ -184,6 +189,28 @@ CYCLES_THEME = {
     # The Digitakt's bright amber and green wash out on grey: darker shades.
     'AUDIO_C': '#2e2f2c',
     'TINT_C': {AMBER: '#7a4a00', PLAY_C: '#13652d'},
+    'KEY_TEXT_C': '#2e2f2c',
+}
+
+# The Model:Samples' white case, colours taken from a photo of the
+# hardware: dark slate keys with light names, grey knobs, a red-orange
+# LEVEL/DATA, a white MAIN VOLUME and greyish taupe REVERB SIZE and
+# DELAY TIME.
+SAMPLES_KNOB_COLORS = {
+    'LEVEL/DATA': ('#cd3d25', '#a8301c', '#fbe9e5'),
+    'VOLUME': ('#e4e4e4', '#b9b9b9', '#55585b'),
+    'REVERB SIZE': ('#aea7a7', '#8f8888', '#5d5352'),
+    'DELAY TIME': ('#a8a09c', '#8a827e', '#5d5352'),
+}
+SAMPLES_THEME = {
+    'BG_C': '#eeeeec', 'FACE_C': '#5a6270', 'EDGE_C': '#3f4550',
+    'TEXT_C': '#2d2d2d', 'DIM_C': '#6a6d72', 'KEY_TEXT_C': '#e6eaef',
+    'LIT_C': '#7a8392', 'LIT_EDGE_C': '#2f343c', 'LIT_TEXT_C': '#1d1e1c',
+    'LED_OFF_C': '#4f4f4f', 'HEADER_C': '#e0e0de', 'WORDMARK_C': '#2a2b2d',
+    'KNOB_C': ('#858a91', '#6f747b', '#c9ccd0'),
+    'FUNC_LEGEND_C': '#3a3c40',
+    # The AUDIO status line sits on the light header: dark, as the Cycles'.
+    'AUDIO_C': '#2d2d2d',
 }
 
 # DIGIEMU_LED_PROBE: the unclaimed matrix LEDs, numbered, along the bottom.
@@ -261,10 +288,12 @@ class ModelPanel(DigitaktPanel):
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
     SCREEN_SCALE = SCREEN_SCALE
     UNDRAWN_KEYS = tuple(KNOB_PUSH.values())
+    DEVICE = None                   # the product, from the firmware's hash
     FUNC_LEGEND_C = FUNC_C
 
     def __init__(self, snapshot, syx=None, **kw):
         dev = _product(syx)
+        self.DEVICE = dev
         name = getattr(dev, 'name', None)
         if name:
             self.PRODUCT = name
@@ -272,9 +301,12 @@ class ModelPanel(DigitaktPanel):
             self.SUBTITLE = ('%s emulator · unofficial, not affiliated with '
                              'Elektron' % name)
             self.SAMPLES = getattr(dev, 'short', None) == 'ms'
-            if getattr(dev, 'short', None) == 'mc':
-                self.KNOB_COLORS = CYCLES_KNOB_COLORS
-                for attr, value in CYCLES_THEME.items():
+            short = getattr(dev, 'short', None)
+            theme = {'mc': (CYCLES_KNOB_COLORS, CYCLES_THEME),
+                     'ms': (SAMPLES_KNOB_COLORS, SAMPLES_THEME)}.get(short)
+            if theme:
+                self.KNOB_COLORS = theme[0]
+                for attr, value in theme[1].items():
                     setattr(self, attr, value)
         self.BUTTONS, self.ENCODERS = layout(name)
         super().__init__(snapshot, syx=syx, **kw)

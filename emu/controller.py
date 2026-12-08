@@ -355,6 +355,82 @@ def panel_controls(device):
     return out
 
 
+def translate(bindings, source_device, device):
+    """-> (`bindings` made for `source_device`'s window, retargeted to the
+    control in the same place on `device`'s, skipped: the targets with no
+    counterpart). A place is the control's kind and code, so the
+    Model:Cycles' COLOR becomes the Model:Samples' SMPL START and MACHINE
+    becomes WAVE; a binding to a control `device` also has is kept as is."""
+    src = panel_controls(source_device)
+    by_place = {place: name for name, place in panel_controls(device).items()}
+    out, skipped = [], []
+    for b in bindings:
+        name = by_place.get(src.get(b.target))
+        if name is None:
+            skipped.append(b.target)
+            continue
+        out.append(Binding(b.source, b.channel, b.number, name, b.mode,
+                           b.scale))
+    return out, skipped
+
+
+def copy_from_sibling(path, device, devices=None):
+    """Seed a firmware folder's first controller.json from another product
+    with the same panel: the Model:Samples starts with the bindings made on
+    the Model:Cycles (and the other way round), moved to the same knobs and
+    keys by place (translate). Only when `path` does not exist yet, so a
+    product's own bindings are never touched.
+
+    The other folders are `path`'s firmware folder's siblings (the portable
+    app's firmware/<name>/), each named by its firmware.json; the most
+    recently changed controller.json wins. -> (the product it came from,
+    bindings copied) or None."""
+    if not path or device is None or os.path.exists(path):
+        return None
+    here = os.path.dirname(os.path.abspath(path))
+    root = os.path.dirname(here)
+    if devices is None:
+        from emu import device as devmod
+        try:
+            devices = devmod.load_all()
+        except Exception:                             # noqa: BLE001
+            return None
+    by_name = {d.name: d for d in devices}
+    found = []
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for name in names:
+        folder = os.path.join(root, name)
+        other = os.path.join(folder, 'controller.json')
+        if folder == here or not os.path.isfile(other):
+            continue
+        try:
+            with open(os.path.join(folder, 'firmware.json')) as f:
+                release = json.load(f).get('release') or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        source = by_name.get(release.get('device_name'))
+        if (source is None or source.name == device.name
+                or getattr(source, 'panel_kind', None)
+                != getattr(device, 'panel_kind', None)):
+            continue
+        found.append((os.path.getmtime(other), other, source))
+    if not found:
+        return None
+    _t, other, source = max(found, key=lambda f: f[0])
+    loaded = Controller(lambda *a: None, lambda: {}, other)
+    bindings, _skipped = translate(loaded.bindings, source, device)
+    if not bindings:
+        return None
+    seeded = Controller(lambda *a: None, lambda: {})
+    seeded.path = path
+    seeded.bindings = bindings
+    seeded.save()
+    return source.name, len(bindings)
+
+
 def settings_path(midi_json):
     """-> controller.json beside the window's midi.json."""
     if not midi_json:

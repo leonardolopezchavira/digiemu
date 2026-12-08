@@ -172,3 +172,71 @@ class HostMidiDeviceSinkTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CopyFromSiblingTest(unittest.TestCase):
+    """The Model:Samples' first controller.json is the Model:Cycles' bindings,
+    moved to the same knobs and keys."""
+
+    def setUp(self):
+        from emu import device
+        here = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices')
+        self.mc = device.load(os.path.join(here, 'model-cycles.toml'))
+        self.ms = device.load(os.path.join(here, 'model-samples.toml'))
+        self.devs = [self.mc, self.ms]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def folder(self, name, device_name, bindings=None):
+        path = os.path.join(self.tmp.name, name)
+        os.makedirs(path)
+        with open(os.path.join(path, 'firmware.json'), 'w') as f:
+            json.dump({'release': {'device_name': device_name}}, f)
+        if bindings is not None:
+            with open(os.path.join(path, 'controller.json'), 'w') as f:
+                json.dump({'version': 1, 'bindings': bindings}, f)
+        return os.path.join(path, 'controller.json')
+
+    def test_translate_by_place(self):
+        b = [Binding('cc', 1, 21, 'COLOR', 'twos'),
+             Binding('cc', 1, 22, 'PITCH', 'offset64', 0.5),
+             Binding('note', 10, 36, 'T1'),
+             Binding('cc', 1, 64, 'MACHINE'),
+             Binding('cc', 1, 65, 'NOT A CONTROL')]
+        out, skipped = controller.translate(b, self.mc, self.ms)
+        self.assertEqual([x.target for x in out],
+                         ['SMPL START', 'PITCH', 'T1', 'WAVE'])
+        self.assertEqual((out[1].mode, out[1].scale), ('offset64', 0.5))
+        self.assertEqual(skipped, ['NOT A CONTROL'])
+
+    def test_the_samples_starts_with_the_cycles_bindings(self):
+        self.folder('mc-1.13-44fe5862', 'Model:Cycles', [
+            {'source': 'cc', 'channel': 1, 'number': 21, 'target': 'SWEEP',
+             'mode': 'twos'},
+            {'source': 'cc', 'channel': 1, 'number': 22, 'target': 'GATE'}])
+        path = self.folder('ms-1.13-e11859b6', 'Model:Samples')
+        got = controller.copy_from_sibling(path, self.ms, self.devs)
+        self.assertEqual(got, ('Model:Cycles', 2))
+        ctl, _sent = make(path)
+        self.assertEqual([(b.number, b.target, b.mode) for b in ctl.bindings],
+                         [(21, 'CUTOFF', 'twos'), (22, 'FLIP', None)])
+
+    def test_its_own_bindings_are_never_replaced(self):
+        self.folder('mc', 'Model:Cycles', [
+            {'source': 'cc', 'channel': 1, 'number': 21, 'target': 'COLOR'}])
+        path = self.folder('ms', 'Model:Samples', [])
+        self.assertIsNone(controller.copy_from_sibling(path, self.ms,
+                                                       self.devs))
+        with open(path) as f:
+            self.assertEqual(json.load(f)['bindings'], [])
+
+    def test_not_from_another_kind_of_panel_or_itself(self):
+        self.folder('dt', 'Digitakt', [
+            {'source': 'cc', 'channel': 1, 'number': 21, 'target': 'PITCH'}])
+        self.folder('ms-old', 'Model:Samples', [
+            {'source': 'cc', 'channel': 1, 'number': 21, 'target': 'PITCH'}])
+        path = self.folder('ms', 'Model:Samples')
+        self.assertIsNone(controller.copy_from_sibling(path, self.ms,
+                                                       self.devs))
+        self.assertFalse(os.path.exists(path))

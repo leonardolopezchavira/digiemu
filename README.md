@@ -83,7 +83,9 @@ may be written inside the app itself.
   bindings are kept in `controller.json` beside the session; see
   `emu/controller.py` for the format and the knob modes, and
   `uv run python -m emu.controller --monitor` to see what a controller
-  sends.
+  sends. A Model's first controller window starts with the bindings made
+  on the other Model, on the knobs and keys in the same places (the
+  Cycles' COLOR is the Samples' SMPL START).
 - **LOAD SAMPLES** (Digitakt and Model:Samples): see below.
 
 The Digitakt and Digitone windows share one plan: Master Volume and

@@ -1,4 +1,4 @@
-"""The Model:Cycles' USB MIDI port, for Elektron Transfer and Elektroid.
+"""The Models' USB MIDI port, for Elektron Transfer and Elektroid.
 
 On the hardware, Transfer and Elektroid manage files over USB MIDI with
 Elektron's SysEx file protocol: a ping that names the device, then list,
@@ -22,7 +22,8 @@ This makes a USB MIDI port out of what is there:
   code hook there takes the bytes and sends them out of the virtual port.
 
 The addresses were found and used on Model:Cycles 1.13 to restore 39
-projects and 633 sounds from Transfer backups into a digiemu +Drive. They
+projects and 633 sounds from Transfer backups into a digiemu +Drive, and
+found on Model:Samples 1.13 by aligning its code with the Cycles'. They
 are per firmware, so only a firmware whose device file lists them gets this.
 
 Not yet known: whether Transfer accepts a port that is not a USB device (it
@@ -330,7 +331,7 @@ def main(argv):
     import argparse
     p = argparse.ArgumentParser(
         prog='python -m emu.usbrpc',
-        description='Check the Model:Cycles USB MIDI port.')
+        description='Check a Model\'s USB MIDI port.')
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument('--ping', metavar='PORT',
                    help='ping the device on a MIDI port, as Transfer does '
