@@ -235,8 +235,17 @@ class DigitaktPanel(tk.Tk):
     STOP_TIMEOUT = 5.0
 
     # A knob drawn in its own colours: label -> (fill, outline, mark). The
-    # rest are dark grey with a light mark.
+    # rest are KNOB_C.
     KNOB_COLORS = {}
+
+    # The panel's colours (the dialogs keep the module's dark ones): a
+    # product whose hardware is not dark overrides them (emu/mdpanel.py).
+    BG_C, FACE_C, EDGE_C = BG, FACE, EDGE
+    TEXT_C, DIM_C, LIT_C, LIT_EDGE_C = TEXT, DIM, LIT, '#5b6779'
+    LED_OFF_C = LED_OFF
+    LIT_TEXT_C = BG                  # on a key lit brighter than LED_MIX
+    HEADER_C, WORDMARK_C = '#101318', '#f2f5f9'
+    KNOB_C = ('#171b21', '#3c444f', TEXT)
 
     # What makes this the Digitakt's window rather than another product's.
     # emu/dnpanel.py's DigitonePanel overrides these and nothing else of the
@@ -265,9 +274,9 @@ class DigitaktPanel(tk.Tk):
         self.app = app                   # run by the portable app
         self.samples_added = []          # names LOAD SAMPLES wrote
         self.title(self.TITLE)
-        self.configure(bg=BG)
+        self.configure(bg=self.BG_C)
         self.canvas = tk.Canvas(self, width=self.PANEL_W,
-                                height=self.PANEL_H, bg=BG,
+                                height=self.PANEL_H, bg=self.BG_C,
                                 highlightthickness=0)
         self.canvas.pack(fill='both', expand=True)
 
@@ -353,14 +362,14 @@ class DigitaktPanel(tk.Tk):
 
     def _draw_chrome(self):
         c = self.canvas
-        self._rr(16, 14, 1128, 58, 10, fill='#101318', outline=EDGE)
+        self._rr(16, 14, 1128, 58, 10, fill=self.HEADER_C, outline=self.EDGE_C)
         # The project's own name, not the product's branding: no logo mark,
         # wordmark or tagline from the hardware.
         # The subtitle sits UNDER the wordmark: beside it, Windows' wider
         # Helvetica ran it into the AUDIO status at x=536.
-        c.create_text(46, 35, text='digiemu', fill='#f2f5f9',
+        c.create_text(46, 35, text='digiemu', fill=self.WORDMARK_C,
                       font=('Helvetica', 20, 'bold'), anchor='w')
-        c.create_text(48, 60, text=self.SUBTITLE, fill=DIM,
+        c.create_text(48, 60, text=self.SUBTITLE, fill=self.DIM_C,
                       font=('Helvetica', 9), anchor='w')
         sx, sy, zoom = self.SCREEN_X, self.SCREEN_Y, self.SCREEN_SCALE
         self._rr(sx - 14, sy - 14, W * zoom + 28, H * zoom + 28, 8,
@@ -374,9 +383,9 @@ class DigitaktPanel(tk.Tk):
             sx + 14, sy + 14, text='', fill=ERR,
             font=('Helvetica', 10), anchor='nw', width=W * zoom - 28,
             state='hidden')
-        self.status = c.create_text(24, 768, text='booting...', fill=DIM,
+        self.status = c.create_text(24, 768, text='booting...', fill=self.DIM_C,
                                     font=('Helvetica', 10), anchor='w')
-        clear = c.create_text(1144, 768, text='clear latched', fill=DIM,
+        clear = c.create_text(1144, 768, text='clear latched', fill=self.DIM_C,
                               font=('Helvetica', 10), anchor='e')
         c.tag_bind(clear, '<Button-1>', lambda _e: self.clear_latched())
         self._draw_audio_controls()
@@ -691,15 +700,15 @@ class DigitaktPanel(tk.Tk):
                 overflow.append((label, code))
                 continue
             x, y, w, h, sub, tint = spec
-            rect = self._rr(x, y, w, h, 7, fill=FACE, outline=EDGE)
+            rect = self._rr(x, y, w, h, 7, fill=self.FACE_C, outline=self.EDGE_C)
             txt = c.create_text(x + w / 2, y + h / 2,
                                 text=self._button_text(label),
-                                fill=tint or TEXT,
+                                fill=tint or self.TEXT_C,
                                 font=('Helvetica', 10, 'bold'))
             if sub:
                 self._draw_caption(x, y, w, h, sub)
             self.items[code] = (rect, txt)
-            self.text_fill[code] = tint or TEXT
+            self.text_fill[code] = tint or self.TEXT_C
             self._bind_button(rect, code)
             self._bind_button(txt, code)
 
@@ -710,8 +719,8 @@ class DigitaktPanel(tk.Tk):
         # there drew straight over trigs 9-16 and made them unclickable.
         for i, (label, code) in enumerate(overflow):
             x, y = 352 + (i % 5) * 112, 458 + (i // 5) * 34
-            rect = self._rr(x, y, 102, 30, 6, fill=FACE, outline=EDGE)
-            txt = c.create_text(x + 51, y + 15, text=label[:14], fill=TEXT,
+            rect = self._rr(x, y, 102, 30, 6, fill=self.FACE_C, outline=self.EDGE_C)
+            txt = c.create_text(x + 51, y + 15, text=label[:14], fill=self.TEXT_C,
                                 font=('Helvetica', 8))
             self.items[code] = (rect, txt)
             self.text_fill[code] = TEXT
@@ -731,8 +740,7 @@ class DigitaktPanel(tk.Tk):
             if spec is None:
                 continue
             x, y, r = spec
-            fill, edge, tick = self.KNOB_COLORS.get(
-                label, ('#171b21', '#3c444f', TEXT))
+            fill, edge, tick = self.KNOB_COLORS.get(label, self.KNOB_C)
             ring = c.create_oval(x - r, y - r, x + r, y + r, fill=fill,
                                  outline=edge, width=2)
             mark = c.create_line(x, y - r + 6, x, y - 4, fill=tick, width=3)
@@ -768,7 +776,7 @@ class DigitaktPanel(tk.Tk):
 
     def _draw_caption(self, x, y, w, h, sub):
         """The secondary caption under the key at (x, y, w, h)."""
-        self.canvas.create_text(x + w / 2, y + h + 11, text=sub, fill=DIM,
+        self.canvas.create_text(x + w / 2, y + h + 11, text=sub, fill=self.DIM_C,
                                 font=('Helvetica', 8))
 
     def _draw_page_leds(self, dev):
@@ -781,7 +789,7 @@ class DigitaktPanel(tk.Tk):
             # the picture places them there, with PAGE under them.
             cx, cy = page[0] + 13 + i * 22, page[1] - 12
             dot = self.canvas.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
-                                          fill=LED_OFF, outline=EDGE)
+                                          fill=self.LED_OFF_C, outline=self.EDGE_C)
             self.page_items.append((led, dot))
 
     # ----------------------------------------------------------------- input
@@ -903,20 +911,22 @@ class DigitaktPanel(tk.Tk):
         if not item:
             return
         rect, txt = item
-        text = self.text_fill.get(code, TEXT)
+        text = self.text_fill.get(code, self.TEXT_C)
         rgb = self._led_rgb(self.led_of.get(code))
         if code in self.latched:
             self.canvas.itemconfigure(rect, fill=AMBER, outline=AMBER)
         elif code in self.held:
-            self.canvas.itemconfigure(rect, fill=LIT, outline='#5b6779')
+            self.canvas.itemconfigure(rect, fill=self.LIT_C,
+                                      outline=self.LIT_EDGE_C)
         elif rgb is not None:
-            face = _mix(FACE, rgb, LED_MIX)
+            face = _mix(self.FACE_C, rgb, LED_MIX)
             self.canvas.itemconfigure(rect, fill=_hex(face),
                                       outline=_hex(rgb))
             if _luma(face) > 0.45:
-                text = BG
+                text = self.LIT_TEXT_C
         else:
-            self.canvas.itemconfigure(rect, fill=FACE, outline=EDGE)
+            self.canvas.itemconfigure(rect, fill=self.FACE_C,
+                                      outline=self.EDGE_C)
         self.canvas.itemconfigure(txt, fill=text)
 
     def _draw_leds(self):
@@ -933,7 +943,7 @@ class DigitaktPanel(tk.Tk):
         for led, dot in self.page_items:
             rgb = self._led_rgb(led)
             self.canvas.itemconfigure(
-                dot, fill=_hex(rgb) if rgb else LED_OFF)
+                dot, fill=_hex(rgb) if rgb else self.LED_OFF_C)
         if os.environ.get('DIGIEMU_LED_PROBE'):
             # The probe's record: every change in which of these LEDs are
             # lit, so a check can be read from the terminal.
@@ -1044,8 +1054,9 @@ class DigitaktPanel(tk.Tk):
         except tk.TclError:          # already torn down
             pass
 
-    def _say(self, text, fill=DIM):
+    def _say(self, text, fill=None):
         """Put `text` on the status line now, even with no mainloop running."""
+        fill = fill or self.DIM_C
         try:
             self.canvas.itemconfigure(self.status, text=text, fill=fill)
             self.update_idletasks()
@@ -1217,7 +1228,7 @@ class DigitaktPanel(tk.Tk):
         text = 'held: %s      (shift-click latches, Esc clears)' % held
         if emu.device_error:
             text += '      no controls: ' + _first_line(emu.device_error, 90)
-        self.canvas.itemconfigure(self.status, text=text, fill=DIM)
+        self.canvas.itemconfigure(self.status, text=text, fill=self.DIM_C)
 
 
 def _rejections(plan, limit=12):
