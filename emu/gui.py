@@ -630,6 +630,10 @@ class Emulator(threading.Thread):
         loop -- which used to end the thread with `ready` unset and no
         message, a window that looked alive and never moved again.
         """
+        # Before anything runs: an emulator thread left at the default
+        # class is moved to the efficiency cores whenever another app loads
+        # the Mac, and the audio drops out (macactivity.interactive_thread).
+        macactivity.interactive_thread()
         try:
             self._run()
         except BaseException as exc:                    # noqa: BLE001

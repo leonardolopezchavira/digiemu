@@ -64,7 +64,7 @@ import sys
 import time
 import tkinter as tk
 
-from emu import audioout, config
+from emu import audioout, config, macactivity
 from emu.gui import ON, OFF, Emulator, H, W
 
 # RGB for each framebuffer byte value: zero is off, anything else on.
@@ -1327,6 +1327,9 @@ def run(argv, panel_cls, prog='python -m emu.dtpanel',
             return 1
     app = panel_cls(snap, syx=args.syx, audio=args.audio,
                     save_on_exit=args.save_on_exit, app=args.app)
+    # The Tk thread draws holding the GIL: kept off the efficiency cores too,
+    # or the emulator thread waits on it under load.
+    macactivity.interactive_thread()
     try:
         app.mainloop()
     finally:
