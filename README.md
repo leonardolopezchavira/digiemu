@@ -12,6 +12,50 @@ with velocity pads.
 You bring the firmware. digiemu contains none of Elektron's code, and it is
 not affiliated with or endorsed by Elektron.
 
+## This fork: Model:Cycles and Model:Samples improvements
+
+This fork of [elekloader/digiemu](https://github.com/elekloader/digiemu)
+adds the following for the two Models. The downloads under Quick start are
+upstream's builds and do not have them, so build from source (below). As
+upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
+`model-samples_OS1.13.syx`).
+
+- **A panel like the hardware.** The keys, knobs, pads and trig keys sit
+  where they are on the device, in a flat grey case for the Model:Cycles
+  and a white one for the Model:Samples. Each key shows its FUNCTION-combo
+  legend, each knob has its parameter-lock LED, the four page LEDs show
+  64-step patterns, and the key LEDs light as on the hardware. Click the
+  LEVEL/DATA knob (without dragging) to push it.
+- **A MIDI controller as a second front panel.** MIDI > Controller... binds
+  a controller's knobs, pads and buttons with Learn, and keeps them in
+  `controller.json` (see Using the panel). Bindings made on one Model carry
+  over to the other.
+- **A ready-made Arturia BeatStep Pro layout.** The **BeatStep Pro layout**
+  button in the controller window binds everything at once, the same on
+  both Models: 16 encoders = the 16 knobs, step buttons = trig keys, bottom
+  pads = TRACK, T1-T6, PAGE, top pads = FUNCTION, PATTERN, DATA push, BACK,
+  MACHINE, PUNCH, GATE, LFO, and STOP/PLAY/RECORD as on the device
+  (SETTINGS, TEMPO and RETRIG stay on screen). Write the matching MIDI
+  Control Center project with
+  `uv run python -m emu.beatsteppro --preset "digiemu Models.beatsteppro"`,
+  send it to the BeatStep Pro, and press CNTRL.
+- **Elektron Transfer over USB.** Each Model opens a MIDI port named like the
+  hardware's USB port (**Elektron Model:Cycles**, **Elektron
+  Model:Samples**). Transfer finds the emulated device and can list, back
+  up and load projects, sounds and samples, including folder copies. See
+  [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid).
+- **Low-latency live audio.** The lag from a key or controller to the
+  sound drops from about 370 ms to a 20 ms cushion on a Mac (80 ms
+  elsewhere). `DIGIEMU_LIVE_MS=30` sets another cushion.
+- **Fewer dropouts and more speed.** Native timers, the emulator kept on
+  the performance cores, and a real-time emulator thread on the Mac
+  (`DIGIEMU_RT_THREAD=0` turns that off) give about 1.5 times real time.
+- **One-click launchers on macOS.** After a source install and adding the
+  firmware with `uv run python -m emu.portable --add <the .syx>`,
+  double-click `tools/macos/Open Model Cycles.command` or
+  `Open Model Samples.command`. They resume the last session and rebuild
+  first when the +Drive changed (after a Transfer copy, say).
+
 
 ## Quick start (Windows)
 
@@ -58,7 +102,7 @@ may be written inside the app itself.
 - **Keys:** click to press. **Shift-click latches** a key, for combinations
   such as FUNC + a trig; Esc (or *clear latched*) releases them.
 - **Encoders:** mouse wheel or drag. Click the letter under a knob (or, on
-  the Models, the key under PITCH) to push it.
+  the Models, the LEVEL/DATA knob itself) to push it.
 - **Master Volume** (Digitakt and Digitone, top left): mouse wheel or drag.
   A software gain on the live output and on PLAY's replay, from silent up to
   1.5× (which can clip). The real knob is analog, so the firmware never sees
@@ -98,8 +142,8 @@ The Model:Cycles and Model:Samples share a window: VOLUME and LEVEL/DATA at
 the top left, fourteen knobs right of the screen, a row of keys, the
 transport, six pads and sixteen trig keys. VOLUME is the firmware's own
 knob, so there is no software Master Volume. **A pad's velocity is where you
-click it**: the top edge is the hardest hit. The key under PITCH is its push
-switch, which on the Model:Samples opens a folder or picks a sample in the
+click it**: the top edge is the hardest hit. A click on LEVEL/DATA pushes
+it, which on the Model:Samples opens a folder or picks a sample in the
 sample browser (WAVE).
 
 ### Loading samples
