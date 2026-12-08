@@ -110,6 +110,17 @@ class Idle(ctypes.Structure):
                 ('on_idle', IdleCall), ('opaque', ctypes.c_void_p)]
 
 
+class Forced(ctypes.Structure):
+    """Mirror of struct uc_digikit_forced (checked against its C size)."""
+    _fields_ = [('base', ctypes.c_uint32), ('first_vector', ctypes.c_uint32),
+                ('watch', ctypes.c_uint64), ('asserted', ctypes.c_uint64),
+                ('delivered', ctypes.c_uint64), ('vbr', ctypes.c_uint32),
+                ('tramp', ctypes.c_uint32), ('stride', ctypes.c_uint32),
+                ('recheck', ctypes.c_uint32), ('deferred', ctypes.c_uint32),
+                ('pad', ctypes.c_uint32), ('offers', ctypes.c_uint64),
+                ('fired', ctypes.c_uint64 * 64)]
+
+
 def _fn(name, restype, argtypes):
     f = getattr(_uclib, name, None) if _uclib is not None else None
     if f is not None:
@@ -142,6 +153,10 @@ _idle_add = _fn('uc_digikit_idle_add', ctypes.c_int,
                  [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
                   ctypes.c_uint64, ctypes.c_void_p])
 _idle_size = _fn('uc_digikit_idle_size', ctypes.c_size_t, [])
+_forced_install = _fn('uc_digikit_forced_install', ctypes.c_int,
+                      [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                       ctypes.c_void_p])
+_forced_size = _fn('uc_digikit_forced_size', ctypes.c_size_t, [])
 _hook_del = _fn('uc_hook_del', ctypes.c_int, [ctypes.c_void_p, ctypes.c_size_t])
 _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
 _set_options = _fn('uc_digikit_set_options', ctypes.c_int,
@@ -199,6 +214,15 @@ def idle_available(uc):
     block budget the fast idle credits."""
     return (_idle_add is not None and _idle_size is not None
             and _idle_size() == ctypes.sizeof(Idle) and budget_available(uc))
+
+
+def forced_available(uc):
+    """-> True when this library can watch and deliver the INTC forced
+    sources itself, from the inline budget
+    (patches/unicorn-2.1.4-m68k-digikit-forced.patch)."""
+    return (_forced_install is not None and _forced_size is not None
+            and _forced_size() == ctypes.sizeof(Forced)
+            and inline_available(uc))
 
 
 def options_supported():
@@ -351,3 +375,17 @@ class NativeIdle:
         self._keep = (budget, timer)
         self.state.b = ctypes.pointer(budget)
         self.state.t = ctypes.pointer(timer) if timer is not None else None
+
+
+class NativeForced:
+    """One INTC's forced sources watched and delivered natively (see
+    emu/intfrc.py, ForcedInterrupts.use_native). `state` is the shared
+    struct. Keep the object alive as long as the engine runs."""
+
+    def __init__(self, uc, state):
+        self.state = state
+        self.hook = ctypes.c_size_t()
+        err = _forced_install(_handle(uc), ctypes.byref(self.hook),
+                              ctypes.byref(state))
+        if err:
+            raise RuntimeError('uc_digikit_forced_install failed: %d' % err)

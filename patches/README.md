@@ -1,6 +1,6 @@
 # Patches
 
-Eleven diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Twelve diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -28,6 +28,8 @@ order, each against the tree with the ones before it applied:
   `qemu/target/m68k/cpu.c` and `cpu.h`, and `uc.c`.
 - `unicorn-2.1.4-m68k-digikit-panel.patch` appends to `uc.c`.
 - `unicorn-2.1.4-m68k-digikit-idle.patch` appends to `uc.c`.
+- `unicorn-2.1.4-m68k-digikit-forced.patch` touches `include/uc_priv.h`
+  and `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -63,7 +65,16 @@ credit to the block budget and the same vector-32 kick every `idle_yield`
 spins; Python is called only for a kick or a queued UART8 transmit
 completion (`_native_idle`; `DIGIEMU_NATIVE_IDLE=0` turns it off). The
 budget, timer, kicks and registers are the same step for step
-(tests/test_native_idle.py).
+(tests/test_native_idle.py). It took a free-running M1 from 1.559x to
+1.614x of real time (2026-12-08). The twelfth is speed too, and optional:
+it watches the INTC force registers (`emu/intfrc.py`) with a C hook and
+offers their sources from the inline block budget, at the first block after
+the write and then every 32 blocks while the CPU's IPL holds one off,
+through the native timer's frame and trampolines, one interrupt a block
+(`ForcedInterrupts.use_native`; needs the inline budget;
+`DIGIEMU_NATIVE_FORCED=0` turns it off). Python's model delivered at step
+boundaries and cut steps to 2,048 instructions while one waited, so a
+source is now taken sooner, never later (tests/test_native_forced.py).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

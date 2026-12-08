@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the m68k SR-read, code-hook CCR-sync, EMAC MAC-with-load and EMAC
 # fractional/signed-integer mode fixes, the fast-memory path, the digikit
-# accelerators, speed options, native timer, Model panel and idle spins, and the aarch64 host's constant-subtraction
+# accelerators, speed options, native timer, Model panel, idle spins and forced interrupts, and the aarch64 host's constant-subtraction
 # fix (see patches/README.md) from official Unicorn 2.1.4.
 #
 # UNICORN_GIT=PATH clones from a local Unicorn repository instead of GitHub
@@ -24,6 +24,7 @@ patches=(
   "$root/patches/unicorn-2.1.4-m68k-digikit-inline-budget.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-panel.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-idle.patch"
+  "$root/patches/unicorn-2.1.4-m68k-digikit-forced.patch"
 )
 patch_shas=(
   56de71acf2adbd5ca2f448095478e65e49fd79d378aeb5b5e4217d2c90f52f4e
@@ -37,6 +38,7 @@ patch_shas=(
   22a23b18dd4878d703bd69f5c252ef35f4bf9a75774f3a9f33394a9171a9e37d
   cd7c7c3164fe50e956c3bb2ff405931bf9570ad22ae149fc27236e8a625c6f82
   54558f09710cabca0d2e2efed2a02ad171c9cee8bb5cf455b770766d9a9ff592
+  c82f31108b9ddae14c4132ee670674ec5149b4b424c41ce117a76c960f337953
 )
 source=${UNICORN_GIT:-https://github.com/unicorn-engine/unicorn.git}
 python=${PYTHON:-$root/.venv/bin/python}

@@ -906,6 +906,10 @@ class _FastStepper:
         idle = getattr(m, '_native_idle', None)
         if idle is not None:
             idle.attach(self)
+        # The forced interrupts are offered by the inline budget.
+        if self._sync:
+            for source in getattr(m, '_forced_sources', ()):
+                source.use_native()
 
     # `left` and `blocks` read and write the native counters when there are
     # some, so callers that end a step early (`stepper.left = 0` from a

@@ -34,6 +34,7 @@ modelled in emu/ssi.py, which delivers it from the forcing ISR's `rte`; INTC2's
 reschedule bits are not modelled here.
 """
 import collections
+import os
 
 from unicorn import UC_HOOK_MEM_WRITE
 from unicorn.m68k_const import UC_M68K_REG_SR
@@ -53,11 +54,110 @@ class ForcedInterrupts:
         self.base = base
         self.sources = tuple(sources)
         self.first_vector = first_vector
-        self.asserted = set()
-        self.delivered = set()
-        self.fired = collections.Counter()
-        m.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_write,
-                      begin=base + INTFRCH, end=base + INTFRCL + 3)
+        # Set by use_native: then the patched Unicorn watches the force
+        # registers and delivers, and asserted/delivered/fired read its
+        # struct.
+        self._native = None
+        self._asserted = set()
+        self._delivered = set()
+        self._fired = collections.Counter()
+        self._hook = m.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_write,
+                                   begin=base + INTFRCH,
+                                   end=base + INTFRCL + 3)
+        m._forced_sources = getattr(m, '_forced_sources', ()) + (self,)
+        stepper = getattr(m, '_fast_stepper_obj', None)
+        if stepper is not None and getattr(stepper, '_sync', None):
+            self.use_native()
+
+    # -- the native mode -----------------------------------------------------
+    @staticmethod
+    def _mask(sources):
+        mask = 0
+        for src in sources:
+            mask |= 1 << src
+        return mask
+
+    @staticmethod
+    def _set(mask):
+        return {s for s in range(64) if mask >> s & 1}
+
+    @property
+    def asserted(self):
+        if self._native is not None:
+            return self._set(self._native.state.asserted)
+        return self._asserted
+
+    @asserted.setter
+    def asserted(self, value):
+        if self._native is not None:
+            self._native.state.asserted = self._mask(value)
+        else:
+            self._asserted = set(value)
+
+    @property
+    def delivered(self):
+        if self._native is not None:
+            return self._set(self._native.state.delivered)
+        return self._delivered
+
+    @delivered.setter
+    def delivered(self, value):
+        if self._native is not None:
+            self._native.state.delivered = self._mask(value)
+        else:
+            self._delivered = set(value)
+
+    @property
+    def fired(self):
+        if self._native is None:
+            return self._fired
+        out = collections.Counter(self._fired)
+        for src in self.sources:
+            n = self._native.state.fired[src]
+            if n:
+                out[src] += n
+        return out
+
+    @fired.setter
+    def fired(self, value):
+        self._fired = collections.Counter(value)
+        if self._native is not None:
+            for src in range(64):
+                self._native.state.fired[src] = 0
+
+    # Blocks between offers while the CPU's IPL holds a source off: about
+    # 120 instructions, where a Python step boundary was 2,048.
+    RECHECK_BLOCKS = 32
+
+    def use_native(self):
+        """Hand the watching and delivery to the patched Unicorn
+        (patches/unicorn-2.1.4-m68k-digikit-forced.patch): no Python call per
+        write or step, and a source is offered at the first block after it
+        is forced, then every RECHECK_BLOCKS while the IPL holds it off.
+        Needs the inline budget on (longrun._FastStepper). -> True if it is
+        native now; False leaves everything as it was."""
+        if self._native is not None:
+            return True
+        if os.environ.get('DIGIEMU_NATIVE_FORCED', '1') == '0':
+            return False
+        from emu import native
+        from emu.harness import SRTRAP_STRIDE, VBR
+        if not native.forced_available(self.m.uc):
+            return False
+        st = native.Forced()
+        st.base = self.base
+        st.first_vector = self.first_vector
+        st.watch = self._mask(self.sources)
+        st.asserted = self._mask(self._asserted)
+        st.delivered = self._mask(self._delivered)
+        st.vbr = self.m.ctlregs.get(0x801, VBR)
+        st.tramp = (self.m.install_srtrap_rts()
+                    if getattr(self.m, 'srtrap', None) is not None else 0)
+        st.stride = SRTRAP_STRIDE
+        st.recheck = self.RECHECK_BLOCKS
+        self.m.uc.hook_del(self._hook)
+        self._native = native.NativeForced(self.m.uc, st)
+        return True
 
     def _forced(self, regs):
         """-> the watched sources set in the 8 bytes INTFRCH..INTFRCL."""
@@ -78,6 +178,8 @@ class ForcedInterrupts:
         self.asserted = now
 
     def step(self, done, remaining=None):
+        if self._native is not None:
+            return remaining           # offered by the engine, block by block
         waiting = self.asserted - self.delivered
         if not waiting:
             return None
@@ -90,7 +192,28 @@ class ForcedInterrupts:
         return min(PENDING_STEP, remaining) if remaining is not None \
             else PENDING_STEP
 
+    def _service_native(self):
+        from emu.harness import VBR
+        st = self._native.state
+        st.vbr = self.m.ctlregs.get(0x801, VBR)
+        if not st.deferred:
+            return False
+        # The frame's page was not mapped: deliver it from here, where
+        # raise_vector maps it.
+        src = st.deferred - 1
+        st.deferred = 0
+        lvl = interrupt_level(self.m, self.first_vector + src,
+                              respect_mask=False)
+        if lvl is not None and self.m.raise_vector(self.first_vector + src,
+                                                   level=lvl):
+            st.delivered |= 1 << src
+            self._fired[src] += 1
+            return True
+        return False
+
     def service(self, done):
+        if self._native is not None:
+            return self._service_native()
         waiting = self.asserted - self.delivered
         if not waiting:
             return False

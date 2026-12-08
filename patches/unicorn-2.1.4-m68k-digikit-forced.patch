@@ -1,0 +1,264 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 6a982a0..91b26b6 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -276,6 +276,9 @@ struct uc_struct {
+     void *dk_timer;
+     int32_t dk_k;
+     bool dk_inline;
++    /* digikit native forced interrupts, offered by the inline budget */
++    void *dk_forced[4];
++    int32_t dk_nforced;
+     uc_arch arch;
+     uc_mode mode;
+     uc_err errnum; // qemu/cpu-exec.c
+diff --git a/uc.c b/uc.c
+index 94636e4..5df1856 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3858,6 +3858,8 @@ static void dk_inline_flush(uc_engine *uc)
+     *c = 0;
+ }
+ 
++static int dk_forced_offer(uc_engine *uc, uint32_t pc);
++
+ void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc);
+ void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc)
+ {
+@@ -3865,6 +3867,7 @@ void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc)
+     struct uc_digikit_timer *t = uc->dk_timer;
+     int32_t *c = uc->cpu->dk_count_ptr;
+     int64_t k;
++    int forced;
+ 
+     if (!b) {
+         *c = 0x3fffffff;
+@@ -3877,10 +3880,21 @@ void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc)
+ 
+     if (t) {
+         struct dk_budget_timer bt = {b, t};
++        uint64_t fired = t->fired;
+         dk_budget_timer_cb(uc, pc, 0, &bt);
+         jit_write_protect(uc->current_executable);
++        /* One interrupt a block: a forced source the timer beat to this
++         * one is offered at the next. */
++        forced = uc->dk_nforced ? (t->fired != fired ? 0 : -1) : -2;
+     } else {
+         digikit_budget_cb(uc, pc, 0, b);
++        forced = uc->dk_nforced ? -1 : -2;
++    }
++    if (forced == -1 && b->left > 0 && !uc->stop_request) {
++        /* -> 0: offer again at the next block, N > 0: in N blocks,
++         * -2: nothing waits. */
++        forced = dk_forced_offer(uc, (uint32_t)pc);
++        jit_write_protect(uc->current_executable);
+     }
+     if (uc->stop_request) {
+         return;
+@@ -3901,6 +3915,9 @@ void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc)
+             }
+         }
+     }
++    if (forced >= 0 && k > forced) {
++        k = forced;
++    }
+     if (k > 0x3fffffff) {
+         k = 0x3fffffff;
+     }
+@@ -4195,3 +4212,196 @@ size_t uc_digikit_idle_size(void)
+ {
+     return sizeof(struct uc_digikit_idle);
+ }
++
++/*
++ * digikit native forced interrupts (patches/unicorn-2.1.4-m68k-digikit-forced.patch)
++ *
++ * The INTC force registers (emu/intfrc.py): a source whose INTFRC bit the
++ * guest sets is asserted until the guest clears it, and is delivered once
++ * per assertion, at its ICR level, bypassing the mask registers, when the
++ * CPU's IPL allows. Python's ForcedInterrupts does that at step boundaries,
++ * re-checking every 2,048 instructions while the IPL holds it off; here the
++ * write is watched by a C hook and the delivery offered by the inline block
++ * budget: at the next block after the write, then every `recheck` blocks
++ * while the IPL holds it off, one interrupt a block, through the same frame
++ * and trampoline as the native timer. Only with the inline budget on.
++ */
++struct uc_digikit_forced {
++    uint32_t base;          /* the INTC: INTFRCH at +0x10, ICRs at +0x40 */
++    uint32_t first_vector;
++    uint64_t watch;         /* sources watched (bit n: source n) */
++    uint64_t asserted;      /* watched sources set in INTFRCH:INTFRCL */
++    uint64_t delivered;     /* asserted and delivered (or retired) */
++    uint32_t vbr;
++    uint32_t tramp;         /* level-0 trampoline slot; 0: none */
++    uint32_t stride;
++    uint32_t recheck;       /* blocks between offers while the IPL holds */
++    uint32_t deferred;      /* source + 1 Python must deliver (no frame page) */
++    uint32_t pad;
++    uint64_t offers;
++    uint64_t fired[64];
++};
++
++static void dk_forced_write(uc_engine *uc, uc_mem_type type, uint64_t address,
++                            int size, int64_t value, void *user_data)
++{
++    struct uc_digikit_forced *f = user_data;
++    uint8_t regs[8];
++    uint64_t now;
++    int i, off;
++
++    /* The hook runs before the store lands: merge it in by hand. */
++    if (uc_mem_read(uc, f->base + 0x10, regs, 8) != UC_ERR_OK) {
++        return;
++    }
++    off = (int)(address - (f->base + 0x10));
++    for (i = 0; i < size; i++) {
++        if (off + i >= 0 && off + i < 8) {
++            regs[off + i] = (uint8_t)((uint64_t)value >> (8 * (size - 1 - i)));
++        }
++    }
++    now = (((uint64_t)dk_be32(regs) << 32) | dk_be32(regs + 4)) & f->watch;
++    /* A source cleared (the handler's ack) or newly set is re-armed. */
++    f->delivered &= now & f->asserted;
++    f->asserted = now;
++    if ((f->asserted & ~f->delivered) && uc->dk_inline) {
++        dk_inline_flush(uc);           /* offered at the next block */
++    }
++}
++
++/* Deliver vector `vec` at level `lvl` as dk_timer_deliver does. -> 1 taken,
++ * 0 not (an empty slot), -1 the frame's page is not mapped. */
++static int dk_forced_frame(uc_engine *uc, struct uc_digikit_forced *f,
++                           uint32_t vec, uint32_t lvl, uint32_t sr,
++                           uint32_t pc)
++{
++    uint8_t frame[16];
++    uint32_t a7, d0, handler, sp;
++
++    if (uc_mem_read(uc, f->vbr + vec * 4, frame, 4) != UC_ERR_OK) {
++        return 0;
++    }
++    handler = dk_be32(frame);
++    if (!dk_handler_ok(handler)) {
++        return 0;
++    }
++    uc_reg_read(uc, UC_M68K_REG_A7, &a7);
++    if (f->tramp == 0) {
++        sp = a7 - 8;
++        dk_put16(frame, 0x4000 | ((vec << 2) & 0x0ffc));
++        dk_put16(frame + 2, (uint16_t)sr);
++        dk_put32(frame + 4, pc);
++        if (uc_mem_write(uc, sp, frame, 8) != UC_ERR_OK) {
++            return -1;
++        }
++        uc_reg_write(uc, UC_M68K_REG_A7, &sp);
++        sr = ((sr | 0x2000) & ~0x0700u) | (lvl << 8);
++        uc_reg_write(uc, UC_M68K_REG_SR, &sr);
++        uc_reg_write(uc, UC_M68K_REG_PC, &handler);
++        return 1;
++    }
++    uc_reg_read(uc, UC_M68K_REG_D0, &d0);
++    sp = a7 - 16;
++    dk_put32(frame, d0);
++    dk_put32(frame + 4, handler);
++    dk_put16(frame + 8, 0x4000 | ((vec << 2) & 0x0ffc));
++    dk_put16(frame + 10, 0);
++    dk_put32(frame + 12, pc);
++    if (uc_mem_write(uc, sp, frame, 16) != UC_ERR_OK) {
++        return -1;
++    }
++    uc_reg_write(uc, UC_M68K_REG_A7, &sp);
++    pc = f->tramp + lvl * f->stride;
++    uc_reg_write(uc, UC_M68K_REG_PC, &pc);
++    return 1;
++}
++
++/* Offer the waiting forced sources at the block starting at `pc`. -> 0 to
++ * offer again at the next block, N > 0 in N blocks, -2 nothing waits. */
++static int dk_forced_offer(uc_engine *uc, uint32_t pc)
++{
++    struct uc_digikit_forced *best = NULL;
++    uint32_t best_lvl = 0, best_src = 0, sr, recheck = 1;
++    int n, src, r;
++
++    for (n = 0; n < uc->dk_nforced; n++) {
++        struct uc_digikit_forced *f = uc->dk_forced[n];
++        uint64_t waiting = f->asserted & ~f->delivered;
++        if (!waiting || f->deferred) {
++            continue;
++        }
++        if (f->recheck > recheck) {
++            recheck = f->recheck;
++        }
++        for (src = 63; src >= 0; src--) {
++            uint8_t icr;
++            if (!((waiting >> src) & 1)) {
++                continue;
++            }
++            if (uc_mem_read(uc, f->base + 0x40 + src, &icr, 1) != UC_ERR_OK) {
++                continue;
++            }
++            if ((icr & 7) == 0) {
++                /* Level 0 never interrupts: retire this assertion. */
++                f->delivered |= 1ull << src;
++                continue;
++            }
++            if ((uint32_t)(icr & 7) > best_lvl) {
++                best = f;
++                best_lvl = icr & 7;
++                best_src = (uint32_t)src;
++            }
++        }
++    }
++    if (!best) {
++        return -2;
++    }
++    best->offers++;
++    uc_reg_read(uc, UC_M68K_REG_SR, &sr);
++    if (((sr >> 8) & 7) >= best_lvl) {
++        return (int)recheck;           /* waits for the mask to drop */
++    }
++    r = dk_forced_frame(uc, best, best->first_vector + best_src, best_lvl, sr,
++                        pc);
++    if (r > 0) {
++        best->delivered |= 1ull << best_src;
++        best->fired[best_src]++;
++        return 0;
++    }
++    if (r < 0) {
++        best->deferred = best_src + 1; /* Python maps the page, delivers */
++        uc_emu_stop(uc);
++        return -2;
++    }
++    return (int)recheck;               /* an empty slot: as Python, retried */
++}
++
++/* Watch the force registers of `f->base` and offer its sources from the
++ * inline budget (which must be on to deliver them). At most four. */
++UNICORN_EXPORT
++uc_err uc_digikit_forced_install(uc_engine *uc, uc_hook *hh,
++                                 struct uc_digikit_forced *f)
++{
++    uc_err err;
++
++    if (uc->dk_nforced >= 4) {
++        return UC_ERR_ARG;
++    }
++    err = uc_hook_add(uc, hh, UC_HOOK_MEM_WRITE, (void *)dk_forced_write, f,
++                      f->base + 0x10, f->base + 0x17);
++    if (err != UC_ERR_OK) {
++        return err;
++    }
++    uc->dk_forced[uc->dk_nforced++] = f;
++    if (uc->dk_inline) {
++        dk_inline_flush(uc);           /* what already waits is offered */
++    }
++    return UC_ERR_OK;
++}
++
++/* The struct's size, so Python can check its ctypes mirror matches. */
++UNICORN_EXPORT
++size_t uc_digikit_forced_size(void)
++{
++    return sizeof(struct uc_digikit_forced);
++}
