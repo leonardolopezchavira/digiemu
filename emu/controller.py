@@ -100,6 +100,41 @@ def guess_mode(values):
     return 'absolute'
 
 
+REALTIME_TRANSPORT = (0xFA, 0xFB, 0xFC)      # START, CONTINUE, STOP
+_DATA_BYTES = {0x80: 2, 0x90: 2, 0xA0: 2, 0xB0: 2, 0xC0: 1, 0xD0: 1,
+               0xE0: 2}
+
+
+def split(msg):
+    """-> the channel messages in `msg`, one bytes each, in order. SysEx and
+    system messages are left out, a SysEx that a status byte cuts short
+    included; a channel message's data bytes after its first carry its
+    status on (running status)."""
+    out, status, cur, in_sysex = [], None, None, False
+    for byte in msg:
+        if byte >= 0xF8:                      # real-time: anywhere, alone
+            continue
+        if byte == 0xF0:
+            in_sysex, status, cur = True, None, None
+            continue
+        if byte >= 0x80:
+            in_sysex = False
+            if byte >= 0xF0:                  # F7 and system common
+                status, cur = None, None
+                continue
+            status, cur = byte, [byte]
+            continue
+        if in_sysex or status is None:
+            continue
+        if cur is None:
+            cur = [status]
+        cur.append(byte)
+        if len(cur) == 1 + _DATA_BYTES[status & 0xF0]:
+            out.append(bytes(cur))
+            cur = None
+    return out
+
+
 def parse(msg):
     """-> (source, channel 1..16, number, value) for a CC, note-on or
     note-off (a note-off's value is 0), or None for anything else."""
@@ -284,8 +319,27 @@ class Controller:
     # -- messages -------------------------------------------------------------
     def handle(self, msg):
         """One message from the controller. -> True if a binding (or learn)
-        took it, False to let it go on to the DIN port."""
-        ev = parse(bytes(msg))
+        took it, False to let it go on to the DIN port.
+
+        A packet holding several messages (macOS can hand over a transport
+        button's MMC, real-time byte and CC as one, the CC inside a broken
+        SysEx) is split, and each message in it is played; such a packet
+        goes no further. START, CONTINUE and STOP are dropped while a
+        binding taps a key (a transport button bound to PLAY or STOP), so
+        the firmware is not started twice by one press."""
+        msg = bytes(msg)
+        if len(msg) == 1 and msg[0] in REALTIME_TRANSPORT:
+            with self._lock:
+                return any(b.tap for b in self.bindings)
+        parts = split(msg)
+        if len(parts) > 1 or (parts and parts[0] != msg):
+            for part in parts:
+                self._handle_one(part)
+            return True
+        return self._handle_one(msg)
+
+    def _handle_one(self, msg):
+        ev = parse(msg)
         if ev is None:
             return False
         source, channel, number, value = ev

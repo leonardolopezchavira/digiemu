@@ -98,3 +98,34 @@ class BindingJsonTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MacPacketTest(unittest.TestCase):
+    """What the BeatStep Pro's transport sent on Leonardo's Mac (8 Dec)."""
+
+    def test_a_merged_packet_still_presses_stop(self):
+        msg = bytes.fromhex('F07F7FFCB0337FB03300F07F7F0602F7')
+        self.assertEqual(controller.split(msg),
+                         [bytes.fromhex('B0337F'), bytes.fromhex('B03300')])
+        ctl, sent = play(model('Model:Cycles'), [msg])
+        self.assertEqual(sent, [('press', 11, 0), ('release', 11, 0)])
+
+    def test_realtime_transport_dropped_only_with_a_tap_binding(self):
+        ctl, _sent = play(model('Model:Cycles'), [])
+        self.assertTrue(ctl.handle(b'\xfa'))
+        self.assertFalse(ctl.handle(b'\xf8'))        # clock goes on
+        bare = Controller(lambda *a: None, lambda: {})
+        self.assertFalse(bare.handle(b'\xfa'))
+
+    def test_mmc_and_plain_messages_unchanged(self):
+        ctl, sent = play(model('Model:Cycles'),
+                         [bytes.fromhex('F07F7F0602F7'), b'\xb0\x36\x7f',
+                          b'\xb0\x36\x00'])
+        self.assertEqual(sent, [('press', 10, 0), ('release', 10, 0)])
+        self.assertFalse(ctl.handle(bytes.fromhex('F07F7F0602F7')))
+
+    def test_running_status(self):
+        self.assertEqual(controller.split(bytes.fromhex('9F3C649F3C00')),
+                         [bytes.fromhex('9F3C64'), bytes.fromhex('9F3C00')])
+        self.assertEqual(controller.split(bytes.fromhex('B0147F1500')),
+                         [bytes.fromhex('B0147F'), bytes.fromhex('B01500')])
