@@ -467,7 +467,11 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
             profile=chosen,
         )
 
-    if dsp:                            # see emu/dsp.py
+    # see emu/dsp.py. Not on a Model: its 0x8C000000 is the panel scanner
+    # (emu/modelboard.py hooks the same address), so the ready line was a
+    # second Python call on every scan read and write, for nothing.
+    from emu import modelboard as _mb
+    if dsp and not _mb.is_model(profile):
         from emu.dsp import install as install_dsp
         install_dsp(m, ev)
 
@@ -623,8 +627,8 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
     # The Model:Cycles and Model:Samples board (emu/modelboard.py): their
     # panel scan, audio codec and delay timer. Only an image with the Models'
     # scan handler gets it, so every other product's run and manifest are
-    # unchanged. Installed after emu/dsp.py's hook on 0x8C000002, so the
-    # panel's value is the one a read sees. The codec task's semaphore has a
+    # unchanged. emu/dsp.py's hook on 0x8C000002 is not installed on one.
+    # The codec task's semaphore has a
     # poster semscan cannot see, so it is never faked.
     from emu import modelboard as _modelboard
     board = _modelboard.install(m, ev, profile)
@@ -1016,7 +1020,7 @@ def attach_native_timer(m, pits, ch):
 
 
 def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
-         fast=False, async_events=()):
+         fast=False, async_events=(), yield_to=None):
     """Run in chunks. -> (pc, executed, stop_reason).
 
     Pass `pits` (an emu.pit.Pits) to run to each timer deadline exactly
@@ -1080,6 +1084,11 @@ def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
     as emu.cftiming.CycleStepper, whose steps are core cycles: the timers
     passed in `pits` must then count cycles too (their `ips` set to the
     core clock).
+
+    `yield_to`: a container (the GUI's input queue) whose filling ends the
+    call early, at the next step boundary -- a timer deadline in `pits`
+    mode, so the instruction stream is the same as any other split. Input
+    then reaches the firmware within a step, not a whole chunk, later.
     """
     deferred = getattr(m, '_checkpoint_deferred_restore', None)
     if deferred is not None:
@@ -1147,6 +1156,8 @@ def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
             pc = m.uc.reg_read(UC_M68K_REG_PC)
         if tick and (m.uc.reg_read(UC_M68K_REG_SR) & 0x0700) != 0x0700:
             m.raise_vector(32); pc = m.uc.reg_read(UC_M68K_REG_PC)
+        if yield_to:
+            break
     return pc, done, stop
 
 

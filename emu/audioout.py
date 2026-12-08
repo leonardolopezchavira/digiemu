@@ -209,6 +209,68 @@ class _AudioStreamBasicDescription(ctypes.Structure):
     ]
 
 
+class _AudioTimeStamp(ctypes.Structure):
+    _fields_ = [
+        ('mSampleTime', ctypes.c_double),
+        ('mHostTime', ctypes.c_uint64),
+        ('mRateScalar', ctypes.c_double),
+        ('mWordClockTime', ctypes.c_uint64),
+        ('mSMPTETime', ctypes.c_uint8 * 24),
+        ('mFlags', ctypes.c_uint32),
+        ('mReserved', ctypes.c_uint32),
+    ]
+
+
+class _PropertyAddress(ctypes.Structure):
+    _fields_ = [('mSelector', ctypes.c_uint32), ('mScope', ctypes.c_uint32),
+                ('mElement', ctypes.c_uint32)]
+
+
+def _fourcc(s):
+    return struct.unpack('>I', s.encode('ascii'))[0]
+
+
+# This process's I/O cycle on the default output device, in frames, for
+# low-latency output. The device's default (512 on a Mac's own speakers,
+# 10.7 ms at 48 kHz) is a whole extra cushion between the queue and the
+# speaker. It is a per-process setting and goes with the process.
+LOW_LATENCY_IO_FRAMES = 128
+
+
+def set_output_io_frames(frames):
+    """Ask the default macOS output device to run this process's I/O in
+    `frames`-frame cycles. -> the size it took, or None if it could not be
+    read or set."""
+    try:
+        ca = ctypes.CDLL('/System/Library/Frameworks/CoreAudio.framework/'
+                         'CoreAudio')
+    except OSError:
+        return None
+    vp = ctypes.c_void_p
+    ca.AudioObjectGetPropertyData.argtypes = [ctypes.c_uint32, vp,
+                                              ctypes.c_uint32, vp, vp, vp]
+    ca.AudioObjectSetPropertyData.argtypes = [ctypes.c_uint32, vp,
+                                              ctypes.c_uint32, vp,
+                                              ctypes.c_uint32, vp]
+
+    def get(obj, sel):
+        addr = _PropertyAddress(_fourcc(sel), _fourcc('glob'), 0)
+        size, value = ctypes.c_uint32(4), ctypes.c_uint32()
+        err = ca.AudioObjectGetPropertyData(obj, ctypes.byref(addr), 0, None,
+                                            ctypes.byref(size),
+                                            ctypes.byref(value))
+        return None if err else value.value
+
+    device = get(1, 'dOut')     # kAudioHardwarePropertyDefaultOutputDevice
+    if not device:
+        return None
+    addr = _PropertyAddress(_fourcc('fsiz'), _fourcc('glob'), 0)
+    value = ctypes.c_uint32(int(frames))
+    ca.AudioObjectSetPropertyData(device, ctypes.byref(addr), 0, None, 4,
+                                  ctypes.byref(value))
+    return get(device, 'fsiz')
+
+
 class _AudioQueueBuffer(ctypes.Structure):
     _fields_ = [
         ('mAudioDataBytesCapacity', ctypes.c_uint32),
@@ -222,9 +284,17 @@ class _AudioQueueBuffer(ctypes.Structure):
 
 
 class _AudioQueueOut:
-    """Queue 16-bit stereo PCM to the default macOS output device via AudioQueue."""
+    """Queue 16-bit stereo PCM to the default macOS output device via AudioQueue.
 
-    def __init__(self, rate=48000, channels=2, buffers=16, block_ms=20):
+    low_latency: what is written goes to the device at once, however short,
+    rather than waiting to fill a block (which held up to a block of audio
+    back, unaccounted for); queued_ms() reads the queue's own play position
+    rather than counting whole blocks; and the device's I/O cycle is
+    shortened (LOW_LATENCY_IO_FRAMES).
+    """
+
+    def __init__(self, rate=48000, channels=2, buffers=16, block_ms=20,
+                 low_latency=False):
         path = ctypes.util.find_library('AudioToolbox') or (
             '/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox'
         )
@@ -237,6 +307,11 @@ class _AudioQueueOut:
         self.frame = 2 * channels
         self.block = max(self.frame, rate * block_ms // 1000 * self.frame)
         self.buffers = buffers
+        self.block_ms = block_ms
+        self.low_latency = bool(low_latency)
+        self._enqueued = 0              # frames enqueued since the last start
+        self.io_frames = (set_output_io_frames(LOW_LATENCY_IO_FRAMES)
+                          if self.low_latency else None)
         self.dropped = 0
         self.played = 0
         self.gain = 1.0
@@ -288,6 +363,18 @@ class _AudioQueueOut:
                 return 0
             return len(self._bufs) - len(self._free_indices)
 
+    def queued_ms(self):
+        """-> milliseconds of audio handed to the queue and not yet played:
+        from the queue's play position when low_latency, else whole blocks."""
+        if not self.low_latency or not self._started or self._aq is None:
+            return self.queued() * self.block_ms
+        ts = _AudioTimeStamp()
+        if self._lib.AudioQueueGetCurrentTime(self._aq, None, ctypes.byref(ts),
+                                              None) != 0:
+            return self.queued() * self.block_ms
+        left = self._enqueued - max(0.0, ts.mSampleTime)
+        return max(0.0, left) * 1000.0 / self.rate
+
     def _free(self):
         with self._lock:
             if self._free_indices:
@@ -298,6 +385,14 @@ class _AudioQueueOut:
         """Append 16-bit LE PCM; full blocks go to the device at once."""
         pcm = apply_gain(pcm, self.gain)
         self._pending += pcm
+        if self.low_latency:
+            while len(self._pending) >= self.frame:
+                n = min(len(self._pending), self.block)
+                n -= n % self.frame
+                if not self._submit(bytes(self._pending[:n]), block, abort):
+                    return
+                del self._pending[:n]
+            return
         while len(self._pending) >= self.block:
             if not self._submit(bytes(self._pending[:self.block]), block, abort):
                 return
@@ -325,14 +420,17 @@ class _AudioQueueOut:
             self.dropped += 1
             return True
         buf = self._bufs[i]
-        ctypes.memmove(buf.contents.mAudioData, chunk, self.block)
-        buf.contents.mAudioDataByteSize = self.block
+        ctypes.memmove(buf.contents.mAudioData, chunk, len(chunk))
+        buf.contents.mAudioDataByteSize = len(chunk)
         err = self._lib.AudioQueueEnqueueBuffer(self._aq, buf, 0, None)
         if err != 0:
             self.dropped += 1
             with self._lock:
                 self._free_indices.append(i)
             return True
+        if not self._started:
+            self._enqueued = 0
+        self._enqueued += len(chunk) // self.frame
         if not self._started:
             self._lib.AudioQueueStart(self._aq, None)
             self._started = True
@@ -733,11 +831,13 @@ class _PulseOut:
 class WaveOut:
     """Queue 16-bit stereo PCM to the default host output device."""
 
-    def __new__(cls, rate=48000, channels=2, buffers=16, block_ms=20):
+    def __new__(cls, rate=48000, channels=2, buffers=16, block_ms=20,
+                low_latency=False):
         if sys.platform == 'win32':
             return _WinMMOut(rate, channels, buffers, block_ms)
         if sys.platform == 'darwin':
-            return _AudioQueueOut(rate, channels, buffers, block_ms)
+            return _AudioQueueOut(rate, channels, buffers, block_ms,
+                                  low_latency)
         if sys.platform.startswith('linux'):
             return _PulseOut(rate, channels, buffers, block_ms)
         raise OSError('WaveOut needs Windows, macOS or Linux (PulseAudio/PipeWire)')

@@ -386,6 +386,14 @@ class Emulator(threading.Thread):
         self._live_buf = bytearray()
         # The cushion the pacing holds the live queue at: LIVE_PREBUFFER_MS,
         # raised after a dropout and eased back once it is quiet again.
+        # DIGIEMU_LIVE_MS sets the cushion's floor (a shorter lag from a
+        # key or a controller to the sound, at more risk of a dropout).
+        try:
+            floor = int(os.environ.get('DIGIEMU_LIVE_MS', ''))
+        except ValueError:
+            floor = None
+        if floor is not None:
+            self.LIVE_PREBUFFER_MS = max(self.LIVE_BLOCK_MS, floor)
         self.live_target_ms = self.LIVE_PREBUFFER_MS
         self._live_calm_t = 0.0
         # Master Volume knob position (software gain on live output). 1.0
@@ -1158,9 +1166,16 @@ class Emulator(threading.Thread):
             # A chunk of about 5 emulated ms: BUDGET instructions is that at
             # the stock rate, but a fraction of it once audio raises the rate.
             budget = max(BUDGET, pits.sources[0].ips // 200)
+            yield_to = (self.inbox if self._board is not None
+                        and self.held is not None else None)
+            # On a Model, input that arrives meanwhile ends the chunk at the
+            # next timer deadline (a fraction of a millisecond) instead of
+            # waiting out its 5 ms: its panel takes everything queued at once
+            # (_drain_model_input), so the queue is empty when a chunk starts.
             pc, executed, stop = spin(m, pc, budget, pits=pits, fast=self.fast,
                                       async_events=tuple(self._audio_sources)
-                                      + (self.midi_in,) + midi_events)
+                                      + (self.midi_in,) + midi_events,
+                                      yield_to=yield_to)
             if stop != 'limit':
                 self.stats['status'] = 'halted: %s' % stop
                 # Also to stdout: the status label is invisible to anyone
@@ -1441,8 +1456,14 @@ class Emulator(threading.Thread):
             self._audio_t, self._audio_mark = now, self.audio_frames
 
     # Audio queued before live output starts, and again after it runs dry:
-    # it absorbs the pacing's jitter (a Windows sleep can be 15 ms).
-    LIVE_PREBUFFER_MS = 80
+    # it absorbs the pacing's jitter. On a Mac the output is low_latency
+    # (audioout._AudioQueueOut): no block of audio waits unsent and the
+    # queue is measured to the sample, so this is the whole cushion. 20 ms
+    # there holds what 30 ms of whole blocks did, which was as short as
+    # played well with a controller (20 of whole blocks dropped out while
+    # recording). Elsewhere it stays 80 (a Windows sleep can be 15 ms). A
+    # dropout raises it for a while (LIVE_GROW_MS); DIGIEMU_LIVE_MS sets it.
+    LIVE_PREBUFFER_MS = 20 if sys.platform == 'darwin' else 80
     # The live output's block. The emulator is paced to keep the queue at
     # live_target_ms (_run); its 40 blocks are only headroom.
     LIVE_BLOCK_MS = 10
@@ -1474,8 +1495,8 @@ class Emulator(threading.Thread):
                 return
             try:
                 out = self._live_out = audioout.WaveOut(
-                    self.audio_cfg['rate'], 2, buffers=40,
-                    block_ms=self.LIVE_BLOCK_MS)
+                    self.audio_cfg['rate'], 2, buffers=64,
+                    block_ms=self.LIVE_BLOCK_MS, low_latency=True)
             except OSError as exc:
                 self._live_error = str(exc)
                 print('[gui] live audio unavailable: %s' % exc, flush=True)
@@ -1484,6 +1505,11 @@ class Emulator(threading.Thread):
             # Live audio from here on: keep macOS from napping or
             # deprioritising the process when the window is in the back.
             macactivity.begin()
+            # And this thread (the emulator's: _live_write runs on it) a
+            # real-time one from here on, unless DIGIEMU_RT_THREAD=0.
+            if os.environ.get('DIGIEMU_RT_THREAD', '1') != '0':
+                print('[gui] real-time emulator thread: %s'
+                      % macactivity.realtime_thread(), flush=True)
             self._live_calm_t = time.time()
         if self._live_started and out.queued() == 0:
             # Ran dry (the emulator fell behind): build the cushion again
@@ -1493,6 +1519,8 @@ class Emulator(threading.Thread):
             self.live_target_ms = min(self.LIVE_MAX_MS,
                                       self.live_target_ms + self.LIVE_GROW_MS)
             self._live_calm_t = time.time()
+            print('[gui] live audio ran dry (%d so far): cushion now %d ms'
+                  % (self.live_underruns, self.live_target_ms), flush=True)
         self._live_buf += pcm
         if not self._live_started:
             need = self.audio_cfg['rate'] * 4 * self.live_target_ms // 1000
@@ -1514,9 +1542,15 @@ class Emulator(threading.Thread):
         if self._live_out is not None:
             self._live_out.gain = self._volume
 
+    def _out_queued_ms(self, out):
+        queued_ms = getattr(out, 'queued_ms', None)
+        if queued_ms is not None:
+            return queued_ms()
+        return out.queued() * self.LIVE_BLOCK_MS
+
     def live_latency_ms(self):
         out = self._live_out
-        return 0 if out is None else out.queued() * self.LIVE_BLOCK_MS
+        return 0 if out is None else int(self._out_queued_ms(out))
 
     def _live_queued_s(self):
         """-> seconds of audio the output device holds and has not played,
@@ -1526,7 +1560,7 @@ class Emulator(threading.Thread):
         if (out is None or not self._live_started or not self.audio_live
                 or self.audio_muted):
             return None
-        return out.queued() * self.LIVE_BLOCK_MS / 1000.0
+        return self._out_queued_ms(out) / 1000.0
 
     def _start_usb(self, m):
         """Open the USB MIDI port (emu/usbrpc.py), for a window, when the

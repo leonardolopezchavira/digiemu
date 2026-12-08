@@ -111,7 +111,7 @@ class DeviceChoiceTest(unittest.TestCase):
                 with mock.patch.object(audioout.sys, 'platform', platform):
                     self.assertEqual(audioout.WaveOut(44100, 2), want)
         self.assertEqual(made, [('winmm', (44100, 2, 16, 20)),
-                                ('audioqueue', (44100, 2, 16, 20)),
+                                ('audioqueue', (44100, 2, 16, 20, False)),
                                 ('pulse', (44100, 2, 16, 20))])
 
     def test_other_platforms_have_no_device(self):
@@ -593,3 +593,82 @@ class DeviceTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _FakeAudioQueue:
+    """The AudioToolbox calls _AudioQueueOut makes, recorded; the play
+    position is `played` frames."""
+
+    def __init__(self):
+        self.enqueued = []
+        self.started = 0
+        self.played = 0.0
+
+    def AudioQueueEnqueueBuffer(self, aq, buf, n, descs):
+        self.enqueued.append(buf.contents.mAudioDataByteSize)
+        return 0
+
+    def AudioQueueStart(self, aq, when):
+        self.started += 1
+        return 0
+
+    def AudioQueueStop(self, aq, immediate):
+        return 0
+
+    def AudioQueueGetCurrentTime(self, aq, timeline, ts, disc):
+        ts._obj.mSampleTime = self.played
+        return 0
+
+
+class AudioQueueLowLatencyTest(unittest.TestCase):
+    def make(self, low_latency=True):
+        import ctypes
+        import threading
+        out = object.__new__(audioout._AudioQueueOut)
+        out._lib = _FakeAudioQueue()
+        out._aq = ctypes.c_void_p(1)
+        out.rate, out.channels, out.frame = 48000, 2, 4
+        out.block = 480 * 4                     # 10 ms
+        out.block_ms = 10
+        out.low_latency = low_latency
+        out.gain = 1.0
+        out.dropped = out.played = out._enqueued = 0
+        out._pending = bytearray()
+        out._started = False
+        out._lock = threading.Lock()
+        self.keep = []
+        out._bufs, out._buf_map, out._free_indices = [], {}, []
+        for i in range(8):
+            data = ctypes.create_string_buffer(out.block)
+            self.keep.append(data)
+            buf = ctypes.pointer(audioout._AudioQueueBuffer(
+                out.block, ctypes.addressof(data), 0, None, 0, None, 0))
+            out._bufs.append(buf)
+            out._free_indices.append(i)
+        return out
+
+    def test_a_short_write_goes_out_at_once(self):
+        out = self.make()
+        out.write(b'\1\0' * 2 * 100)            # 100 frames, about 2 ms
+        self.assertEqual(out._lib.enqueued, [400])
+        self.assertEqual(out._pending, bytearray())
+
+    def test_a_long_write_is_cut_into_blocks(self):
+        out = self.make()
+        out.write(b'\0' * 4 * 1000)
+        self.assertEqual(out._lib.enqueued, [1920, 1920, 160])
+
+    def test_queued_is_measured_from_the_play_position(self):
+        out = self.make()
+        out.write(b'\0' * 4 * 480)
+        out.write(b'\0' * 4 * 240)
+        out._lib.played = 120
+        self.assertAlmostEqual(out.queued_ms(), 600 * 1000 / 48000)
+        out._lib.played = 900                   # ran past what it had
+        self.assertEqual(out.queued_ms(), 0.0)
+
+    def test_without_low_latency_a_partial_block_waits(self):
+        out = self.make(low_latency=False)
+        out.write(b'\0' * 4 * 100)
+        self.assertEqual(out._lib.enqueued, [])
+        self.assertEqual(out.queued_ms(), 0)

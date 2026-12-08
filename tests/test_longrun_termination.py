@@ -107,6 +107,35 @@ class LongrunTerminationTest(unittest.TestCase):
         self.assertEqual(machine.uc.counts, [5, 5, 5])
         self.assertEqual(event.services, [5, 10, 15])
 
+    def test_input_ends_the_call_at_the_next_step(self):
+        import collections
+        timers = _Timers()
+        machine = _CountingMachine()
+        inbox = collections.deque()
+        uc = machine.uc
+        start = uc.emu_start
+
+        def emu_start(pc, until, count=0):
+            start(pc, until, count)
+            if len(uc.counts) == 2:
+                inbox.append(("press", 16, 0))   # arrives during step 2
+        uc.emu_start = emu_start
+
+        pc, executed, stop = spin(machine, uc.pc, 100, pits=timers,
+                                  yield_to=inbox)
+
+        self.assertEqual((executed, stop), (20, "limit"))
+        self.assertEqual(uc.counts, [10, 10])
+        self.assertEqual(timers.services, 2)     # the step it ended on, served
+
+    def test_an_empty_queue_changes_nothing(self):
+        import collections
+        timers = _Timers()
+        machine = _CountingMachine()
+        pc, executed, stop = spin(machine, machine.uc.pc, 30, pits=timers,
+                                  yield_to=collections.deque())
+        self.assertEqual((executed, stop), (30, "limit"))
+
 
 if __name__ == "__main__":
     unittest.main()

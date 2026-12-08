@@ -233,9 +233,8 @@ class ModelPanel:
 
         def on_adc(uc, typ, addr, size, val, data):
             uc.mem_write(ADC_RESULT, struct.pack('>H', self.adc(self.select)))
-        # Added after emu/dsp.py's ready-line hook on the same address
-        # (longrun.build installs that first), so this one's value is the
-        # one the read sees.
+        # emu/dsp.py's ready-line hook on the same address is not installed
+        # on a Model (longrun.build).
         m.uc.hook_add(UC_HOOK_MEM_READ, on_read, begin=PANEL_DATA,
                       end=PANEL_DATA)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, on_write, begin=PANEL_DATA,
