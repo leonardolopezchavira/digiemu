@@ -130,7 +130,10 @@ def _nothing_due(timers, done):
     if timers.pending:
         return False
     nxt = timers.next
+    native = getattr(timers, 'native', ())
     for ch in timers.channels:
+        if ch in native:
+            continue
         n = nxt[ch]
         if n is None or done >= n:
             return False
@@ -303,10 +306,70 @@ class Pits:
         # Channels with a tick due that the IPL has refused so far: the PIF
         # the hardware would be holding.
         self.pending = set()
+        # Channels the native block budget counts and delivers itself
+        # (use_native): ch -> (timer, instructions per block, fired, missed
+        # as last read).
+        self.native = {}
 
     def release(self):
         """Start delivering. Safe to call more than once."""
         self.held = False
+
+    def use_native(self, ch, timer, per_block):
+        """Hand channel `ch` to a native timer (emu.native.Timer, counting
+        blocks of `per_block` instructions; see longrun.attach_native_timer).
+        From now on `step` keeps the timer's period, vector table and INTC
+        addresses current, and its ticks are delivered natively at the first
+        block where they are unmasked, not at a step boundary: this object
+        neither steps to that channel's deadline nor services it. `fired`
+        and `missed` still count its ticks."""
+        from emu.harness import SRTRAP_STRIDE
+        vec = VECTORS[ch]
+        for base, first in INTC:
+            if first <= vec < first + 64:
+                break
+        src = vec - first
+        timer.vec = vec
+        timer.icr = base + ICR_BASE + src
+        timer.imr = base + IMR_BASE
+        timer.src = src
+        # Entered as Machine.raise_vector enters: through SR trampolines when
+        # the machine has them, else straight to the handler.
+        timer.tramp = (self.m.install_srtrap_rts()
+                       if getattr(self.m, 'srtrap', None) is not None else 0)
+        timer.stride = SRTRAP_STRIDE
+        timer.period = 0.0
+        timer.next = -1.0
+        self.next[ch] = None
+        self.pending.discard(ch)
+        self.native[ch] = [timer, per_block, timer.fired, timer.missed]
+        self._sync_native()
+
+    def _sync_native(self):
+        """Bring the native channels up to date with the registers, and their
+        counts into `fired` and `missed`."""
+        from emu.harness import VBR
+        for ch, rec in self.native.items():
+            timer, per_block = rec[0], rec[1]
+            p = (self.period(ch)
+                 if ch in self.channels and not self.held else None)
+            timer.period = p / per_block if p else 0.0
+            timer.vbr = self.m.ctlregs.get(0x801, VBR)
+            if timer.deferred:
+                # The frame's page was not mapped: deliver it from here,
+                # where raise_vector maps it.
+                timer.deferred = 0
+                timer.pending = 0
+                lvl = self.level(VECTORS[ch])
+                if lvl is not None and self.m.raise_vector(VECTORS[ch],
+                                                           level=lvl):
+                    self.fired[ch] += 1
+            if timer.fired != rec[2]:
+                self.fired[ch] += timer.fired - rec[2]
+                rec[2] = timer.fired
+            if timer.missed != rec[3]:
+                self.missed[ch] += timer.missed - rec[3]
+                rec[3] = timer.missed
 
     def checkpoint_state(self):
         return {'type': 'Pits', 'version': 1, 'channels': self.channels,
@@ -363,6 +426,8 @@ class Pits:
             return None
         best = None
         for ch in self.channels:
+            if ch in self.native:
+                continue
             p = self.period(ch)
             if p is None:
                 self.next[ch] = None       # off; restart the clock if it returns
@@ -394,6 +459,8 @@ class Pits:
         unsupported because Unicorn can change guest condition-code behavior
         across `emu_start` boundaries.
         """
+        if self.native:
+            self._sync_native()
         d = self.deadline(done)
         try:
             n = IDLE_STEP if d is None else max(1, int(math.ceil(d - done)))
@@ -424,6 +491,8 @@ class Pits:
         if _nothing_due(self, done):
             return
         for ch in self.channels:
+            if ch in self.native:
+                continue
             p = self.period(ch)
             if p is None:
                 self.next[ch] = None       # off; restart the clock if it returns

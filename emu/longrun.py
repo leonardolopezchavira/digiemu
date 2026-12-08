@@ -487,8 +487,7 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
             # (Counting them without ending the step recounted the same
             # budget on every return to the spin -- a reschedule storm of a
             # million vector-32s where a few thousand were due.)
-            spins['n'] += skip
-            stepper.idle_skip(skip)
+            spins['n'] += stepper.idle_skip(skip)
         if spins['n'] // idle_yield != before:
             ev['stand_ins']['idle_yield'] += 1
             m.raise_vector(32)
@@ -877,7 +876,7 @@ class _FastStepper:
     PER_BLOCK_MIN = 1.0
     PER_BLOCK_MAX = 64.0
 
-    def __init__(self, m, per_block=PER_BLOCK):
+    def __init__(self, m, per_block=PER_BLOCK, timer=False):
         if not self.PER_BLOCK_MIN <= per_block <= self.PER_BLOCK_MAX:
             raise ValueError(
                 'instructions per block must be between %g and %g, not %r'
@@ -889,8 +888,15 @@ class _FastStepper:
         # has one (emu/native.py): same rule, no Python call per block,
         # which alone held the emulator to ~10M instructions a second.
         self._native = None
+        # `timer`: fold one native periodic interrupt into the same hook
+        # (native.NativeBudgetTimer; see attach_native_timer). None when the
+        # library cannot, or it was not asked for.
+        self.timer = None
         from emu import native
-        if native.budget_available(m.uc):
+        if timer and native.timer_available(m.uc):
+            self._native = native.NativeBudgetTimer(m.uc)
+            self.timer = self._native.timer
+        elif native.budget_available(m.uc):
             self._native = native.NativeBudget(m.uc)
         else:
             self._blocks = 0
@@ -924,9 +930,22 @@ class _FastStepper:
 
     def idle_skip(self, blocks):
         """The CPU is parked in an idle spin: end the step at the next block
-        and count the `blocks` it would have spun as run (see fast_idle)."""
+        and count the `blocks` it would have spun as run (see fast_idle).
+        -> the blocks counted, which is fewer when a native timer is due
+        sooner: the tick is then taken on time, as the Python timers have it
+        by ending the step at their deadline. (Callers skip `left`, the rest
+        of the step.)"""
+        t = self.timer
+        if t is not None and t.period > 0 and t.next >= 0:
+            blocks = min(blocks, max(1, math.ceil(t.next - t.clock)))
         self.blocks = self.blocks + blocks
-        self.left = 0
+        # The step's budget is spent by what was counted, so the step ends
+        # here unless a timer cut the skip short: then the spin goes on, the
+        # tick is taken on its block, and the next pass skips the rest.
+        self.left = max(0, self.left - blocks)
+        if t is not None:
+            t.clock += blocks              # the timer's clock skips them too
+        return blocks
 
     def _on_block(self, uc, addr, size, data):
         # Checked BEFORE counting, so the block that exhausts the step still
@@ -956,6 +975,25 @@ def _fast_stepper(m):
         stepper = _FastStepper(m)
         m._fast_stepper_obj = stepper
     return stepper
+
+
+def attach_native_timer(m, pits, ch):
+    """Have the native block budget count and deliver PIT `ch` of `pits` (an
+    emu.pit.Pits) itself, so its ticks need neither a step boundary nor a
+    Python call. Fast stepping only, and only before the first `spin` on `m`
+    (the budget hook is installed once). -> True if it is now native; False
+    leaves everything as it was: the library lacks the timer, or a stepper
+    already exists.
+    """
+    if getattr(m, '_fast_stepper_obj', None) is not None:
+        return False
+    from emu import native
+    if not native.timer_available(m.uc):
+        return False
+    stepper = _FastStepper(m, timer=True)
+    m._fast_stepper_obj = stepper
+    pits.use_native(ch, stepper.timer, stepper.per_block)
+    return True
 
 
 def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,

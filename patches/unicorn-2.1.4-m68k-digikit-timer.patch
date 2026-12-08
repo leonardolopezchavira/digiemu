@@ -1,0 +1,187 @@
+diff --git a/uc.c b/uc.c
+index 2e43637..92508c5 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3628,3 +3628,182 @@ uc_err uc_digikit_set_options(uc_engine *uc, uint32_t options)
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }
++
++/*
++ * digikit native timer (patches/unicorn-2.1.4-m68k-digikit-timer.patch)
++ *
++ * One periodic interrupt source counted and delivered inside the block
++ * budget hook, so a timer that fires thousands of times a second (the
++ * Model:Cycles' PIT3) needs no emu_start boundary and no Python call per
++ * tick. emu/native.py and emu/pit.py drive it: Python owns the period (in
++ * blocks, from the PIT's registers, 0 while the timer is off or held), the
++ * vector table and the INTC addresses; this counts blocks, marks the tick
++ * pending when it is due and delivers it at the first block where the
++ * interrupt is enabled and unmasked, exactly as Pits.service would at a step
++ * boundary, through a guest trampoline that saves the true SR (see
++ * Machine.install_srtrap): the frame below is that trampoline's, with the
++ * handler pushed under it for its closing rts.
++ */
++struct uc_digikit_timer {
++    double clock;          /* blocks counted since install */
++    double next;           /* clock value of the next tick; < 0 unarmed */
++    double period;         /* blocks per tick; <= 0 off */
++    uint32_t vbr;          /* vector base */
++    uint32_t vec;          /* vector number */
++    uint32_t icr;          /* address of the source's ICR byte */
++    uint32_t imr;          /* address of its INTC's IMRH (IMRL follows) */
++    uint32_t src;          /* bit in IMRH:IMRL */
++    uint32_t tramp;        /* level-0 trampoline slot; 0: none, as
++                              raise_vector without srtrap */
++    uint32_t stride;       /* bytes per trampoline slot */
++    uint32_t pending;      /* a tick waits for the mask */
++    uint32_t deferred;     /* Python must deliver it (frame page unmapped) */
++    uint32_t pad;
++    uint64_t fired;
++    uint64_t missed;
++};
++
++struct dk_budget_timer {
++    struct uc_digikit_budget *b;
++    struct uc_digikit_timer *t;
++};
++
++static int dk_handler_ok(uint32_t h)
++{
++    return h != 0 && (h < 0x48000000 || (h >= 0x80000000 && h < 0x80010000));
++}
++
++static void dk_timer_deliver(uc_engine *uc, struct uc_digikit_timer *t,
++                             uint32_t pc)
++{
++    uint8_t icr, imr[8], frame[16];
++    uint32_t sr, a7, d0, handler, lvl, sp;
++    uint64_t mask;
++
++    if (uc_mem_read(uc, t->icr, &icr, 1) != UC_ERR_OK) {
++        return;
++    }
++    lvl = icr & 7;
++    if (lvl == 0 || uc_mem_read(uc, t->imr, imr, 8) != UC_ERR_OK) {
++        t->pending = 0;
++        t->missed++;                 /* disabled at the INTC */
++        return;
++    }
++    mask = ((uint64_t)dk_be32(imr) << 32) | dk_be32(imr + 4);
++    if ((mask >> t->src) & 1) {
++        t->pending = 0;
++        t->missed++;                 /* masked at the INTC */
++        return;
++    }
++    uc_reg_read(uc, UC_M68K_REG_SR, &sr);
++    if (((sr >> 8) & 7) >= lvl) {
++        return;                      /* waits for the mask to drop */
++    }
++    if (uc_mem_read(uc, t->vbr + t->vec * 4, frame, 4) != UC_ERR_OK) {
++        t->pending = 0;
++        return;
++    }
++    handler = dk_be32(frame);
++    if (!dk_handler_ok(handler)) {
++        t->pending = 0;              /* an empty slot: not taken */
++        return;
++    }
++    uc_reg_read(uc, UC_M68K_REG_A7, &a7);
++    if (t->tramp == 0) {
++        /* No trampoline (Machine.raise_vector with srtrap off): the frame
++         * takes the SR as read, which this library computes rather than
++         * returning stale flags, and the live SR gets S and the level. */
++        sp = a7 - 8;
++        dk_put16(frame, 0x4000 | ((t->vec << 2) & 0x0ffc));
++        dk_put16(frame + 2, (uint16_t)sr);
++        dk_put32(frame + 4, pc);
++        if (uc_mem_write(uc, sp, frame, 8) != UC_ERR_OK) {
++            t->deferred = 1;
++            uc_emu_stop(uc);
++            return;
++        }
++        uc_reg_write(uc, UC_M68K_REG_A7, &sp);
++        sr = ((sr | 0x2000) & ~0x0700u) | (lvl << 8);
++        uc_reg_write(uc, UC_M68K_REG_SR, &sr);
++        uc_reg_write(uc, UC_M68K_REG_PC, &handler);
++        t->pending = 0;
++        t->fired++;
++        return;
++    }
++    uc_reg_read(uc, UC_M68K_REG_D0, &d0);
++    sp = a7 - 16;
++    dk_put32(frame, d0);             /* scratch, restored by the trampoline */
++    dk_put32(frame + 4, handler);    /* popped by its rts */
++    dk_put16(frame + 8, 0x4000 | ((t->vec << 2) & 0x0ffc));
++    dk_put16(frame + 10, 0);         /* SR: filled in by the trampoline */
++    dk_put32(frame + 12, pc);
++    if (uc_mem_write(uc, sp, frame, 16) != UC_ERR_OK) {
++        t->deferred = 1;             /* let Python map the page and deliver */
++        uc_emu_stop(uc);
++        return;
++    }
++    uc_reg_write(uc, UC_M68K_REG_A7, &sp);
++    pc = t->tramp + lvl * t->stride;
++    uc_reg_write(uc, UC_M68K_REG_PC, &pc);
++    t->pending = 0;
++    t->fired++;
++}
++
++static void dk_budget_timer_cb(uc_engine *uc, uint64_t address, uint32_t size,
++                               void *user_data)
++{
++    struct dk_budget_timer *bt = user_data;
++    struct uc_digikit_budget *b = bt->b;
++    struct uc_digikit_timer *t = bt->t;
++
++    if (b->left <= 0) {
++        uc_emu_stop(uc);
++        return;
++    }
++    b->blocks++;
++    b->left--;
++
++    t->clock += 1.0;
++    if (t->period <= 0) {
++        t->next = -1.0;
++        t->pending = 0;
++        return;
++    }
++    if (t->next < 0) {
++        t->next = t->clock + t->period;
++    } else if (t->clock >= t->next) {
++        t->next += t->period;
++        if (t->next <= t->clock) {
++            t->next = t->clock + t->period;   /* drop a backlog */
++        }
++        if (t->pending) {
++            t->missed++;             /* merges into the tick still waiting */
++        }
++        t->pending = 1;
++    }
++    if (t->pending && !t->deferred) {
++        dk_timer_deliver(uc, t, (uint32_t)address);
++    }
++}
++
++UNICORN_EXPORT
++size_t uc_digikit_timer_size(void)
++{
++    return sizeof(struct uc_digikit_timer);
++}
++
++/* The budget hook of uc_digikit_add_budget_hook with the timer folded in:
++ * one native call per block either way. `bt` must hold two pointers and,
++ * like `b` and `t`, outlive the hook. */
++UNICORN_EXPORT
++uc_err uc_digikit_add_budget_timer_hook(uc_engine *uc, uc_hook *hh,
++                                        struct uc_digikit_budget *b,
++                                        struct uc_digikit_timer *t,
++                                        void **bt)
++{
++    struct dk_budget_timer *p = (struct dk_budget_timer *)bt;
++    p->b = b;
++    p->t = t;
++    return uc_hook_add(uc, hh, UC_HOOK_BLOCK, (void *)dk_budget_timer_cb, p,
++                       1, 0);
++}
