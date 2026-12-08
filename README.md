@@ -50,11 +50,11 @@ upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
 - **Fewer dropouts and more speed.** Native timers, the emulator kept on
   the performance cores, and a real-time emulator thread on the Mac
   (`DIGIEMU_RT_THREAD=0` turns that off) give about 1.5 times real time.
-- **One-click launchers on macOS.** After a source install and adding the
-  firmware with `uv run python -m emu.portable --add <the .syx>`,
-  double-click `tools/macos/Open Model Cycles.command` or
-  `Open Model Samples.command`. They resume the last session and rebuild
-  first when the +Drive changed (after a Transfer copy, say).
+- **A one-click installer and launchers on macOS.** See
+  [Installing this fork on a Mac](#installing-this-fork-on-a-mac). The
+  launchers, `tools/macos/Open Model Cycles.command` and
+  `Open Model Samples.command`, resume the last session and rebuild first
+  when the +Drive changed (after a Transfer copy, say).
 
 **Tested on a Mac only.** All of the above was built and tested on an
 Apple silicon Mac (an M1 MacBook Air) and has not been tried on Windows.
@@ -71,6 +71,47 @@ From the code, this is what should carry over:
   Transfer (the USB port is a virtual MIDI port, which Windows cannot
   create without a loopback driver such as loopMIDI), and the one-click
   launchers.
+
+### Installing this fork on a Mac
+
+For a Mac with Apple silicon (M1 or later). You need an internet
+connection, about 3 GB of free space, and the firmware from Elektron's
+website: `model-cycles_OS1.13.syx` and/or `model-samples_OS1.13.syx` (from
+the Model:Cycles and Model:Samples support pages, inside the OS download).
+
+1. On this page, click **Code > Download ZIP**. Open the ZIP in Downloads
+   and move the `digiemu-main` folder somewhere to keep it, such as
+   Documents.
+2. Open `digiemu-main/tools/macos` and double-click
+   **Install digiemu.command**. macOS says it cannot verify the file: open
+   **System Settings > Privacy & Security**, scroll down, click **Open
+   Anyway** next to "Install digiemu.command", and confirm. (Or open
+   Terminal, type `zsh ` with a space, drag the file onto the window, and
+   press Return.)
+3. If macOS offers to install the **command line developer tools**, click
+   **Install**, wait for it to finish, and double-click
+   **Install digiemu.command** again.
+4. The installer then sets everything up by itself: uv and Python 3.12, the
+   project's packages, cmake, and the emulator's patched Unicorn engine
+   (built on your Mac; a few minutes). When it asks, pick your `.syx`
+   files (Command-click to pick both). Each takes under a minute to set
+   up, and the installer then opens the `tools/macos` folder.
+5. Double-click **Open Model Cycles.command** or **Open Model
+   Samples.command** to play. Closing the window saves the session.
+
+The installer can be run again at any time: what is already done is
+skipped, so running it again is also how to add the other Model's firmware
+later. Your +Drives and sessions are kept in `portable/firmware` inside the
+folder: copy that folder to keep them safe, or back up with Transfer.
+
+To play from a BeatStep Pro, press **BeatStep Pro layout** in the window's
+MIDI > Controller..., and load the matching project onto the BeatStep with
+Arturia's MIDI Control Center (see the BeatStep Pro bullet above). Any
+other controller can be bound with Learn in the same window.
+
+Developers who prefer git:
+`git clone https://github.com/leonardolopezchavira/digiemu.git` and then
+`zsh "digiemu/tools/macos/Install digiemu.command"`.
 
 
 ## Quick start (Windows)
