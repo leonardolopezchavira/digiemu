@@ -64,7 +64,7 @@ import sys
 import time
 import tkinter as tk
 
-from emu import audioout, config, controller, macactivity
+from emu import audioout, beatsteppro, config, controller, macactivity
 from emu.gui import ON, OFF, Emulator, H, W
 
 # RGB for each framebuffer byte value: zero is off, anything else on.
@@ -678,7 +678,6 @@ class DigitaktPanel(tk.Tk):
         if getattr(self.emu.device, 'panel_kind', None) == 'model':
 
             def beatstep():
-                from emu import beatsteppro
                 n = beatsteppro.apply(ctl, self.emu.device)
                 note['text'] = ('BeatStep Pro layout: %d bindings. Load '
                                 'its MCC project and press CNTRL.' % n)
