@@ -51,6 +51,58 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(out, [reply])
 
 
+class BigMessageTest(unittest.TestCase):
+    """A message too big for the DIN path goes in as a stand-in, and the RPC
+    entry gets the whole message from SCRATCH."""
+
+    def enter(self, m, msg, iface=8):
+        """Call the RPC entry as the firmware does: the raw SysEx at sp+4,
+        its length at sp+8, the interface at sp+12. -> (ptr, len)."""
+        sp = STACK - 0x100
+        buf = STACK - 0x8000
+        m.uc.mem_write(buf, msg)
+        m.uc.reg_write(UC_M68K_REG_A7, sp)
+        m.uc.mem_write(sp + 4, struct.pack('>III', buf, len(msg), iface))
+        m.uc.emu_start(RPC, RPC + 2, count=1)
+        return struct.unpack('>II', m.uc.mem_read(sp + 4, 8))
+
+    def test_a_32_kb_block_is_handed_over_whole(self):
+        m = machine()
+        rpc = usbrpc.UsbRpc(RPC, SEND, lambda b: None).install(m)
+        block = usbrpc.request(231, b'\x46' + bytes(range(256)) * 128)
+        self.assertGreater(len(block), 37000)
+        small = usbrpc.request(232, usbrpc.PING)
+        rpc.put(block)
+        rpc.put(small)
+        sent = list(rpc._pending)
+        self.assertEqual(sent[0], block[:usbrpc.STAND_IN] + b'\xf7')
+        self.assertEqual(sent[1], small)
+        # The stand-in arrives: the firmware is pointed at the whole block.
+        ptr, n = self.enter(m, sent[0])
+        self.assertEqual((ptr, n), (usbrpc.SCRATCH, len(block)))
+        self.assertEqual(bytes(m.uc.mem_read(ptr, n)), block)
+        # A small message is left alone.
+        ptr, n = self.enter(m, small)
+        self.assertNotEqual(ptr, usbrpc.SCRATCH)
+        self.assertEqual(n, len(small))
+        self.assertEqual(rpc.swapped, 1)
+
+    def test_a_garbled_stand_in_is_not_swapped(self):
+        m = machine()
+        rpc = usbrpc.UsbRpc(RPC, SEND, lambda b: None).install(m)
+        block = usbrpc.request(1, b'\x46' + bytes(20000))
+        rpc.put(block)
+        stand_in = bytearray(rpc._pending[0])
+        stand_in[100] ^= 1
+        _ptr, n = self.enter(m, bytes(stand_in))
+        self.assertEqual(n, len(stand_in))
+        self.assertEqual(rpc.swapped, 0)
+        # The resend matches the one still waiting.
+        rpc.put(block)
+        ptr, n = self.enter(m, rpc._pending[1])
+        self.assertEqual((ptr, n), (usbrpc.SCRATCH, len(block)))
+
+
 class DeliveryTest(unittest.TestCase):
     """What a tool sends goes into the DIN ring CHUNK bytes at a time,
     GAP_S of emulated time apart, each with the receive vector."""
