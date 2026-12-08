@@ -244,6 +244,7 @@ class DigitaktPanel(tk.Tk):
     TEXT_C, DIM_C, LIT_C, LIT_EDGE_C = TEXT, DIM, LIT, '#5b6779'
     LED_OFF_C = LED_OFF
     LIT_TEXT_C = BG                  # on a key lit brighter than LED_MIX
+    KEY_TEXT_C = TEXT                # a key's name (TEXT_C: on the panel)
     HEADER_C, WORDMARK_C = '#101318', '#f2f5f9'
     KNOB_C = ('#171b21', '#3c444f', TEXT)
     AUDIO_C = DIM                    # the AUDIO status line in the header
@@ -292,6 +293,14 @@ class DigitaktPanel(tk.Tk):
         if ctl is not None:
             ctl.path = controller.settings_path(self._midi_json)
             if ctl.path:
+                # A product's first controller window starts with the
+                # bindings made on one with the same panel (the Model:Cycles'
+                # for the Model:Samples), moved to the same places.
+                seeded = controller.copy_from_sibling(
+                    ctl.path, getattr(self, 'DEVICE', None))
+                if seeded:
+                    print('[controller] %d bindings copied from the %s'
+                          % (seeded[1], seeded[0]), flush=True)
                 ctl.load()
         self._apply_saved_midi()
         self._error_shown = None          # the failure currently drawn
@@ -851,12 +860,12 @@ class DigitaktPanel(tk.Tk):
             rect = self._rr(x, y, w, h, 7, fill=self.FACE_C, outline=self.EDGE_C)
             txt = c.create_text(x + w / 2, y + h / 2,
                                 text=self._button_text(label),
-                                fill=tint or self.TEXT_C,
+                                fill=tint or self.KEY_TEXT_C,
                                 font=('Helvetica', 10, 'bold'))
             if sub:
                 self._draw_caption(x, y, w, h, sub)
             self.items[code] = (rect, txt)
-            self.text_fill[code] = tint or self.TEXT_C
+            self.text_fill[code] = tint or self.KEY_TEXT_C
             self._bind_button(rect, code)
             self._bind_button(txt, code)
 

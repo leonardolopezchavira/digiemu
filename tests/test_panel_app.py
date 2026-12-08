@@ -1454,6 +1454,15 @@ class ModelPanelLayoutTest(unittest.TestCase):
                     self.assertTrue(apart, '%s: %s overlaps %s'
                                     % (dev.name, a, b))
 
+    def test_the_samples_keys_beside_the_screen_have_their_legends(self):
+        buttons, _e = self.md.layout('Model:Samples')
+        self.assertEqual(
+            {k: self.md.legend_text(buttons[k][4])
+             for k in ('WAVE', 'LOOP', 'FLIP', 'LFO')},
+            {'WAVE': 'SWING ALL', 'LOOP': 'QUANTIZE', 'FLIP': 'CLICK',
+             'LFO': 'LFO SETUP'})
+        self.assertEqual(self.md.KEY_TEXT['FLIP'], 'REVERSE')
+
     def test_it_is_a_digitakt_window_with_volume_as_an_encoder(self):
         cls = self.md.ModelPanel
         self.assertTrue(issubclass(cls, self.dt.DigitaktPanel))

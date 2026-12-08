@@ -14,6 +14,7 @@ BASE = 0x40080000
 RPC, SEND = 0x40080880, 0x400828fe
 STACK = 0x40100000
 CYCLES_113 = '44fe586269631a0ca7da25a3383fc6733c314809505fc3cc52f1e0ed9800640c'
+SAMPLES_113 = 'e11859b68deb7e5e3fe86ab32581212093849c4be5d3950add011eac398a2ce8'
 
 
 def machine():
@@ -108,7 +109,7 @@ class FramingTest(unittest.TestCase):
 
 
 class DeviceFileTest(unittest.TestCase):
-    def test_only_model_cycles_1_13_has_a_usb_port(self):
+    def test_the_models_1_13_have_a_usb_port(self):
         here = os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), 'devices')
         mc = device.load(os.path.join(here, 'model-cycles.toml'))
@@ -117,7 +118,13 @@ class DeviceFileTest(unittest.TestCase):
         self.assertTrue(cfg['port_name'])
         self.assertIsNone(usbrpc.config_for(mc, '0' * 64))
         ms = device.load(os.path.join(here, 'model-samples.toml'))
-        self.assertEqual(ms.usb, ())
+        cfg = usbrpc.config_for(ms, SAMPLES_113)
+        self.assertEqual((cfg['rpc_entry'], cfg['usb_send'],
+                          cfg['release_header'], cfg['port_name']),
+                         (0x4007f8e0, 0x4008194a, 0x40dadf00,
+                          'Elektron Model:Samples'))
+        self.assertIsNone(usbrpc.config_for(ms, CYCLES_113))
+        self.assertIsNone(usbrpc.config_for(mc, SAMPLES_113))
 
 
 if __name__ == '__main__':

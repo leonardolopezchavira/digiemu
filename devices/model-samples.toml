@@ -264,3 +264,15 @@ fallback_request_hz = 2000
 [intro]
 channels = [3]
 post_intro_ips = 4680000
+
+# The USB MIDI port, for Elektron Transfer (emu/usbrpc.py), as on the
+# Model:Cycles (see model-cycles.toml): the same routines, found on 1.13 by
+# aligning its code with the Model:Cycles 1.13 image. The release header's
+# "loaded" flag is the longword before it (0x40dadefc), and MAIN OS reads
+# the header from flash offset 0x20000 (0x4008e448), as the Cycles does.
+[[usb]]
+sha256 = "e11859b68deb7e5e3fe86ab32581212093849c4be5d3950add011eac398a2ce8"
+rpc_entry = 0x4007f8e0
+usb_send = 0x4008194a
+port_name = "Elektron Model:Samples"
+release_header = 0x40dadf00
