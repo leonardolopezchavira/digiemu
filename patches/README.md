@@ -1,6 +1,6 @@
 # Patches
 
-Nine diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Ten diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -26,6 +26,7 @@ order, each against the tree with the ones before it applied:
   `translator.c`, `qemu/include/exec/gen-icount.h`,
   `qemu/include/hw/core/cpu.h`, `qemu/include/tcg/tcg.h`,
   `qemu/target/m68k/cpu.c` and `cpu.h`, and `uc.c`.
+- `unicorn-2.1.4-m68k-digikit-panel.patch` appends to `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -46,7 +47,14 @@ itself, a load, a store and a branch per block, and calls out only when the
 count runs out or an exit is requested, instead of two native calls per
 block (`native.inline_available`; `DIGIEMU_INLINE_BUDGET=0` turns it off).
 State is the same block for block (tests/test_native_timer.py). It took the
-same M1 from 127% to 148% of real time (2026-12-08).
+same M1 from 127% to 148% of real time (2026-12-08). The tenth is speed
+too, and optional: it answers the Model:Cycles' and Model:Samples' front
+panel scan (the key/encoder columns and LED rows at 0x8C000002, the pad ADC
+and PIT1's PCSR, about 30 accesses a scan frame and 15,000 a second) without
+a Python hook per access. Python keeps the input queues and is called back
+only at a frame start while input waits (`emu/modelboard.py`,
+`NativeModelPanel`; `DIGIEMU_NATIVE_PANEL=0` turns it off). What the guest
+reads is the same frame for frame (tests/test_native_panel.py).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

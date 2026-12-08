@@ -77,6 +77,24 @@ class Edma(ctypes.Structure):
                 ('links_ignored', ctypes.c_uint64 * CHANNELS)]
 
 
+PanelFrame = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+
+
+class Panel(ctypes.Structure):
+    """Mirror of struct uc_digikit_panel (checked against its C size)."""
+    _fields_ = [('data', ctypes.c_uint32), ('adc', ctypes.c_uint32),
+                ('pcsr1', ctypes.c_uint32), ('select', ctypes.c_uint32),
+                ('pending', ctypes.c_uint32), ('pad0', ctypes.c_uint32),
+                ('frames', ctypes.c_uint64), ('led_version', ctypes.c_uint64),
+                ('reads', ctypes.c_uint64), ('writes', ctypes.c_uint64),
+                ('adc_reads', ctypes.c_uint64),
+                ('callbacks', ctypes.c_uint64),
+                ('keys', ctypes.c_uint8 * 4), ('phase', ctypes.c_uint8 * 16),
+                ('pads', ctypes.c_uint16 * 6),
+                ('led_rows', ctypes.c_uint8 * 8),
+                ('on_frame', PanelFrame), ('opaque', ctypes.c_void_p)]
+
+
 def _fn(name, restype, argtypes):
     f = getattr(_uclib, name, None) if _uclib is not None else None
     if f is not None:
@@ -101,6 +119,10 @@ _inline_budget = _fn('uc_digikit_inline_budget', ctypes.c_int,
                       ctypes.POINTER(Timer)])
 _inline_sync = _fn('uc_digikit_inline_sync', None, [ctypes.c_void_p])
 _edma_size = _fn('uc_digikit_edma_size', ctypes.c_size_t, [])
+_panel_install = _fn('uc_digikit_panel_install', ctypes.c_int,
+                     [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                      ctypes.c_void_p])
+_panel_size = _fn('uc_digikit_panel_size', ctypes.c_size_t, [])
 _hook_del = _fn('uc_hook_del', ctypes.c_int, [ctypes.c_void_p, ctypes.c_size_t])
 _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
 _set_options = _fn('uc_digikit_set_options', ctypes.c_int,
@@ -142,6 +164,14 @@ def edma_available(uc):
     return (_edma_install is not None and _handle(uc) is not None
             and _edma_size is not None
             and _edma_size() == ctypes.sizeof(Edma))
+
+
+def panel_available(uc):
+    """-> True when this library answers the Models' panel scan itself
+    (patches/unicorn-2.1.4-m68k-digikit-panel.patch)."""
+    return (_panel_install is not None and _handle(uc) is not None
+            and _panel_size is not None
+            and _panel_size() == ctypes.sizeof(Panel))
 
 
 def options_supported():
@@ -225,3 +255,30 @@ class NativeEdma:
                             ctypes.byref(self.state))
         if err:
             raise RuntimeError('uc_digikit_edma_install failed: %d' % err)
+
+
+class NativePanel:
+    """The Models' panel registers answered natively on one engine, from
+    `state` (a Panel; see emu/modelboard.py, NativeModelPanel): `on_frame`
+    is called from inside emulation at a frame start while `state.pending`
+    is set. `adc` or `pcsr1` 0 leaves that register alone. Keep the object
+    alive as long as the engine runs."""
+
+    def __init__(self, uc, state, data, adc, pcsr1, on_frame):
+        self.state = state
+        state.data = data
+        state.adc = adc
+        state.pcsr1 = pcsr1
+
+        def frame(_opaque):
+            try:
+                on_frame()
+            except Exception as exc:                # noqa: BLE001
+                # Nothing may escape into the engine.
+                print('[native] panel frame failed: %r' % (exc,), flush=True)
+        self._frame = PanelFrame(frame)
+        state.on_frame = self._frame
+        self.hooks = (ctypes.c_size_t * 4)()
+        err = _panel_install(_handle(uc), self.hooks, ctypes.byref(state))
+        if err:
+            raise RuntimeError('uc_digikit_panel_install failed: %d' % err)

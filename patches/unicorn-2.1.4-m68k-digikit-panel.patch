@@ -1,0 +1,166 @@
+diff --git a/uc.c b/uc.c
+index cb0c73c..f679b0a 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3944,3 +3944,161 @@ void uc_digikit_inline_sync(uc_engine *uc)
+ {
+     dk_inline_flush(uc);
+ }
++
++/*
++ * digikit native Model panel (patches/unicorn-2.1.4-m68k-digikit-panel.patch)
++ *
++ * The Model:Cycles' and Model:Samples' front panel (emu/modelboard.py): the
++ * main CPU scans a key/encoder matrix at the FlexBus device's data register,
++ * a pad ADC result and drives the LED rows, about 30 accesses per scan
++ * frame, ~490 frames a second. Answered here, with no Python call per
++ * access. Python owns the input queues and their hold times: when one waits
++ * (`pending`), the read that starts a frame calls `on_frame` once, and
++ * Python applies what is due to the state below, as ModelPanel._frame would.
++ */
++struct uc_digikit_panel {
++    uint32_t data;          /* the column read / select and LED write register */
++    uint32_t adc;           /* the ADC result register; 0: not answered */
++    uint32_t pcsr1;         /* PIT1's PCSR: PIF reads set; 0: not answered */
++    uint32_t select;        /* the column selected (0..7) */
++    uint32_t pending;       /* Python has input waiting for a frame */
++    uint32_t pad0;
++    uint64_t frames;        /* frames started (column 0 reads) */
++    uint64_t led_version;   /* bumped on every LED row change */
++    uint64_t reads, writes, adc_reads, callbacks;
++    uint8_t keys[4];        /* key columns: a set bit is pressed */
++    uint8_t phase[16];      /* encoder phases, an index into dk_cw */
++    uint16_t pads[6];       /* ADC samples */
++    uint8_t led_rows[8];    /* as written: active low */
++    void (*on_frame)(void *opaque);
++    void *opaque;
++};
++
++static const uint8_t dk_cw[4] = {0, 2, 3, 1};
++
++static uint8_t dk_panel_column(struct uc_digikit_panel *p, uint32_t n)
++{
++    uint8_t byte = 0;
++    uint32_t k, base;
++
++    if (n < 4) {
++        return p->keys[n];
++    }
++    base = (n - 4) * 4;
++    for (k = 0; k < 4; k++) {
++        byte |= (uint8_t)(dk_cw[p->phase[base + k] & 3] << (2 * k));
++    }
++    return byte;
++}
++
++static void dk_panel_read(uc_engine *uc, uc_mem_type type, uint64_t address,
++                          int size, int64_t value, void *user_data)
++{
++    struct uc_digikit_panel *p = user_data;
++    uint8_t b;
++
++    p->reads++;
++    if (p->select == 0) {
++        p->frames++;
++        if (p->pending && p->on_frame) {
++            p->callbacks++;
++            p->on_frame(p->opaque);
++        }
++    }
++    b = dk_panel_column(p, p->select);
++    uc_mem_write(uc, p->data, &b, 1);
++}
++
++static void dk_panel_write(uc_engine *uc, uc_mem_type type, uint64_t address,
++                           int size, int64_t value, void *user_data)
++{
++    struct uc_digikit_panel *p = user_data;
++    uint32_t v, row, bits;
++
++    if (address != p->data) {
++        return;
++    }
++    p->writes++;
++    if (size >= 2) {
++        v = (uint32_t)((uint64_t)value >> (8 * (size - 2)));
++    } else {
++        v = (uint32_t)(value & 0xff) << 8;
++    }
++    v &= 0xffff;
++    row = (v >> 5) & 7;
++    if (v & 1) {
++        p->select = row;
++    } else if (row < 7) {
++        bits = (v >> 8) & 0xff;
++        if (p->led_rows[row] != bits) {
++            p->led_rows[row] = (uint8_t)bits;
++            p->led_version++;
++        }
++    }
++}
++
++static void dk_panel_adc(uc_engine *uc, uc_mem_type type, uint64_t address,
++                         int size, int64_t value, void *user_data)
++{
++    struct uc_digikit_panel *p = user_data;
++    uint16_t s = p->select < 6 ? p->pads[p->select] : 0;
++    uint8_t v[2];
++
++    p->adc_reads++;
++    v[0] = (uint8_t)(s >> 8);
++    v[1] = (uint8_t)s;
++    uc_mem_write(uc, p->adc, v, 2);
++}
++
++static void dk_panel_pcsr1(uc_engine *uc, uc_mem_type type, uint64_t address,
++                           int size, int64_t value, void *user_data)
++{
++    struct uc_digikit_panel *p = user_data;
++    uint8_t v[2];
++
++    if (uc_mem_read(uc, p->pcsr1, v, 2) != UC_ERR_OK) {
++        return;
++    }
++    v[1] |= 0x04;
++    uc_mem_write(uc, p->pcsr1, v, 2);
++}
++
++/* Answer the panel's registers on `uc` from `p` (which must outlive the
++ * hooks). `hooks` receives up to four handles; unused ones are set to 0. */
++UNICORN_EXPORT
++uc_err uc_digikit_panel_install(uc_engine *uc, uc_hook *hooks,
++                                struct uc_digikit_panel *p)
++{
++    uc_err err;
++
++    hooks[0] = hooks[1] = hooks[2] = hooks[3] = 0;
++    err = uc_hook_add(uc, &hooks[0], UC_HOOK_MEM_READ, (void *)dk_panel_read,
++                      p, p->data, p->data);
++    if (err != UC_ERR_OK) {
++        return err;
++    }
++    err = uc_hook_add(uc, &hooks[1], UC_HOOK_MEM_WRITE,
++                      (void *)dk_panel_write, p, p->data, p->data + 1);
++    if (err != UC_ERR_OK) {
++        return err;
++    }
++    if (p->adc) {
++        err = uc_hook_add(uc, &hooks[2], UC_HOOK_MEM_READ,
++                          (void *)dk_panel_adc, p, p->adc, p->adc + 1);
++        if (err != UC_ERR_OK) {
++            return err;
++        }
++    }
++    if (p->pcsr1) {
++        err = uc_hook_add(uc, &hooks[3], UC_HOOK_MEM_READ,
++                          (void *)dk_panel_pcsr1, p, p->pcsr1, p->pcsr1 + 1);
++    }
++    return err;
++}
++
++/* The struct's size, so Python can check its ctypes mirror matches. */
++UNICORN_EXPORT
++size_t uc_digikit_panel_size(void)
++{
++    return sizeof(struct uc_digikit_panel);
++}

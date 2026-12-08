@@ -124,6 +124,7 @@ class ModelPanel:
         if not (0 <= column < KEY_COLUMNS and 0 <= bit < 8):
             raise ValueError('no key at column %r bit %r' % (column, bit))
         self._key_want.setdefault((column, bit), []).append(bool(down))
+        self._input()
 
     def pad(self, index, velocity):
         """Press pad `index` (0..5, as ADC channel) at `velocity`; 0 lifts."""
@@ -131,6 +132,7 @@ class ModelPanel:
             raise ValueError('no pad %r' % (index,))
         sample = pad_sample(velocity) if velocity else 0
         self._pad_want.setdefault(index, []).append(sample)
+        self._input()
 
     def turn(self, encoder, steps):
         """Turn `encoder` (0..15) by `steps` firmware steps; negative is
@@ -138,6 +140,14 @@ class ModelPanel:
         if not 0 <= encoder < ENCODERS:
             raise ValueError('no encoder %r' % (encoder,))
         self._turns[encoder] += 2 * int(steps)
+        self._input()
+
+    def _input(self):
+        """Input was queued (NativeModelPanel's cue to call back)."""
+
+    def waiting(self):
+        """-> True while queued input is still to be applied."""
+        return bool(self._key_want or self._pad_want or any(self._turns))
 
     def release_all(self):
         for column in range(KEY_COLUMNS):
@@ -159,7 +169,10 @@ class ModelPanel:
     def _frame(self):
         """A frame starts: apply whatever input has waited long enough."""
         self.frames += 1
-        now = self.frames
+        self._apply(self.frames)
+
+    def _apply(self, now):
+        """Apply the input that has waited long enough by frame `now`."""
         for pos in list(self._key_want):
             if now - self._key_since.get(pos, -KEY_FRAMES) < KEY_FRAMES:
                 continue
@@ -282,6 +295,89 @@ class Board:
         self.forced.restore_checkpoint_state(state['intfrc1'])
 
 
+class NativeModelPanel(ModelPanel):
+    """ModelPanel with its registers answered by the patched Unicorn
+    (emu/native.py, patches/unicorn-2.1.4-m68k-digikit-panel.patch): the
+    scan's ~30 accesses a frame cost no Python call. The state lives in the
+    shared struct; the input queues and their hold times stay here, and the
+    engine calls back at a frame start only while input waits, so what the
+    firmware reads is what ModelPanel would answer, frame for frame. It
+    answers PIT1's PCSR too (_pit1_delay).
+    """
+
+    def __init__(self):
+        from emu import native
+        self._s = native.Panel()
+        self._native = None
+        super().__init__()
+
+    # The state ModelPanel keeps in attributes, kept in the struct instead.
+    # The arrays are the struct's own, so item assignment writes through.
+    def _get(name):
+        return property(lambda self: getattr(self._s, name),
+                        lambda self, v: setattr(self._s, name, v))
+
+    select = _get('select')
+    frames = _get('frames')
+    led_version = _get('led_version')
+    del _get
+
+    def _array(name):
+        def fset(self, values):
+            arr = getattr(self._s, name)
+            if len(values) != len(arr):
+                raise ValueError('%s: %d values for %d' % (
+                    name, len(values), len(arr)))
+            for i, v in enumerate(values):
+                arr[i] = v
+        return property(lambda self: getattr(self._s, name), fset)
+
+    keys = _array('keys')
+    phase = _array('phase')
+    pads = _array('pads')
+    led_rows = _array('led_rows')
+    del _array
+
+    def _input(self):
+        self._s.pending = 1
+
+    def _on_frame(self):
+        """Called by the engine at a frame start while input waits (the
+        frame is already counted)."""
+        self._apply(self._s.frames)
+        self._s.pending = 1 if self.waiting() else 0
+
+    def counts(self):
+        """-> the engine's access counts, for profiling."""
+        s = self._s
+        return {'frames': s.frames, 'reads': s.reads, 'writes': s.writes,
+                'adc_reads': s.adc_reads, 'callbacks': s.callbacks}
+
+    def install(self, m):
+        from emu import native
+        m.ensure(PANEL)
+        m.ensure(ADC_RESULT)
+        m.ensure(PCSR1)
+        self._native = native.NativePanel(m.uc, self._s, PANEL_DATA,
+                                          ADC_RESULT, PCSR1, self._on_frame)
+        self._s.pending = 1 if self.waiting() else 0
+        return self
+
+    def restore_checkpoint_state(self, state):
+        super().restore_checkpoint_state(state)
+        self._s.pending = 1 if self.waiting() else 0
+
+
+def use_native(m):
+    """-> True when the panel should be answered natively on `m`: the
+    library has it and DIGIEMU_NATIVE_PANEL is not 0."""
+    import os
+    if os.environ.get('DIGIEMU_NATIVE_PANEL', '1') == '0':
+        return False
+    from emu import native
+    return native.panel_available(m.uc)
+
+
 def _pit1_delay(m):
     m.ensure(PCSR1)
 
@@ -303,8 +399,11 @@ def install(m, ev, profile):
     if not is_model(profile):
         return None
     bus = i2c.I2cBus(devices={CODEC_ADDRESS: i2c.RegisterFile()}).install(m)
-    _pit1_delay(m)
-    panel = ModelPanel().install(m)
+    if use_native(m):
+        panel = NativeModelPanel().install(m)
+    else:
+        _pit1_delay(m)
+        panel = ModelPanel().install(m)
     forced = intfrc.ForcedInterrupts(m, sources=(SCAN_SOURCE,), base=INTC1,
                                      first_vector=INTC1_VECTOR)
     regs = bytes(m.uc.mem_read(INTC1 + intfrc.INTFRCH, 8))
