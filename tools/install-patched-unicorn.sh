@@ -21,6 +21,7 @@ patches=(
   "$root/patches/unicorn-2.1.4-m68k-digikit-speed.patch"
   "$root/patches/unicorn-2.1.4-tcg-aarch64-addsub2.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-timer.patch"
+  "$root/patches/unicorn-2.1.4-m68k-digikit-inline-budget.patch"
 )
 patch_shas=(
   56de71acf2adbd5ca2f448095478e65e49fd79d378aeb5b5e4217d2c90f52f4e
@@ -31,6 +32,7 @@ patch_shas=(
   9560613223502656e82adc1ecc36d5d8486995bed13ea8ddad168f8c4558a799
   42e7ebca72efd671f6ed1e012bd5284d8bf0c99a6308c82ddef21e0951aee96e
   b018b311e9a2cf82ddea6a011293f9fcfd69b1e1892309b70cccdecc21e8dcbe
+  9385b457188b0819466a337e0e72a1ab73cb475e1600e590b005aa6d24521b21
 )
 source=${UNICORN_GIT:-https://github.com/unicorn-engine/unicorn.git}
 python=${PYTHON:-$root/.venv/bin/python}

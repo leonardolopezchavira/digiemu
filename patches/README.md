@@ -1,6 +1,6 @@
 # Patches
 
-Eight diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Nine diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -21,6 +21,11 @@ order, each against the tree with the ones before it applied:
 - `unicorn-2.1.4-tcg-aarch64-addsub2.patch` touches
   `qemu/tcg/aarch64/tcg-target.inc.c`.
 - `unicorn-2.1.4-m68k-digikit-timer.patch` appends to `uc.c`.
+- `unicorn-2.1.4-m68k-digikit-inline-budget.patch` touches
+  `include/uc_priv.h`, `qemu/accel/tcg/tcg-runtime.c` and `.h`,
+  `translator.c`, `qemu/include/exec/gen-icount.h`,
+  `qemu/include/hw/core/cpu.h`, `qemu/include/tcg/tcg.h`,
+  `qemu/target/m68k/cpu.c` and `cpu.h`, and `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -35,7 +40,13 @@ others. The eighth is speed again, and optional: it folds one periodic
 interrupt (the Models' PIT3, about 5,900 ticks a second) into the native
 block budget, so its ticks take no step boundary and no Python call
 (`emu/native.py`, `Pits.use_native`). On the Model:Cycles window it took a
-free-running M1 from 111% to 131% of real time (2026-12-07).
+free-running M1 from 111% to 131% of real time (2026-12-07). The ninth is
+speed too, and optional: the generated code counts that budget and timer
+itself, a load, a store and a branch per block, and calls out only when the
+count runs out or an exit is requested, instead of two native calls per
+block (`native.inline_available`; `DIGIEMU_INLINE_BUDGET=0` turns it off).
+State is the same block for block (tests/test_native_timer.py). It took the
+same M1 from 127% to 148% of real time (2026-12-08).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

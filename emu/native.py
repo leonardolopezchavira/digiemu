@@ -96,6 +96,10 @@ _add_budget_timer = _fn('uc_digikit_add_budget_timer_hook', ctypes.c_int,
                          ctypes.POINTER(Budget), ctypes.POINTER(Timer),
                          ctypes.c_void_p])
 _timer_size = _fn('uc_digikit_timer_size', ctypes.c_size_t, [])
+_inline_budget = _fn('uc_digikit_inline_budget', ctypes.c_int,
+                     [ctypes.c_void_p, ctypes.POINTER(Budget),
+                      ctypes.POINTER(Timer)])
+_inline_sync = _fn('uc_digikit_inline_sync', None, [ctypes.c_void_p])
 _edma_size = _fn('uc_digikit_edma_size', ctypes.c_size_t, [])
 _hook_del = _fn('uc_hook_del', ctypes.c_int, [ctypes.c_void_p, ctypes.c_size_t])
 _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
@@ -124,6 +128,14 @@ def timer_available(uc):
     return (_add_budget_timer is not None and _handle(uc) is not None
             and _timer_size is not None
             and _timer_size() == ctypes.sizeof(Timer))
+
+
+def inline_available(uc):
+    """-> True when this library can count the budget (and timer) in the
+    generated code instead of a block hook
+    (patches/unicorn-2.1.4-m68k-digikit-inline-budget.patch)."""
+    return (_inline_budget is not None and _inline_sync is not None
+            and timer_available(uc))
 
 
 def edma_available(uc):
@@ -170,12 +182,24 @@ class NativeBudgetTimer:
     emu/pit.py, Pits.use_native). `state` is the budget, as NativeBudget's;
     `timer` the interrupt. Keep the object alive."""
 
-    def __init__(self, uc):
+    def __init__(self, uc, inline=False):
         self.state = Budget()
         self.timer = Timer()
         self.timer.next = -1.0
         self._pair = (ctypes.c_void_p * 2)()
         self.hook = ctypes.c_size_t()
+        # `inline`: counted by the generated code, no hook (inline_available).
+        # Then `sync()` must run before Python reads `state` or `timer` while
+        # emu_start is running (from a hook), and after it writes them.
+        self.sync = None
+        if inline:
+            handle = _handle(uc)
+            err = _inline_budget(handle, ctypes.byref(self.state),
+                                 ctypes.byref(self.timer))
+            if err:
+                raise RuntimeError('uc_digikit_inline_budget failed: %d' % err)
+            self.sync = lambda: _inline_sync(handle)
+            return
         err = _add_budget_timer(_handle(uc), ctypes.byref(self.hook),
                                 ctypes.byref(self.state),
                                 ctypes.byref(self.timer), self._pair)

@@ -1,0 +1,350 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index a414996..6a982a0 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -270,6 +270,12 @@ typedef struct TargetPageBits TargetPageBits;
+ typedef struct TCGContext TCGContext;
+ 
+ struct uc_struct {
++    /* digikit inline block budget: the budget and timer it counts for,
++     * and the count it last handed the generated code */
++    void *dk_budget;
++    void *dk_timer;
++    int32_t dk_k;
++    bool dk_inline;
+     uc_arch arch;
+     uc_mode mode;
+     uc_err errnum; // qemu/cpu-exec.c
+diff --git a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+index 777287a..53e4a0d 100644
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -165,6 +165,14 @@ void HELPER(exit_atomic)(CPUArchState *env)
+     cpu_loop_exit_atomic(env_cpu(env), GETPC());
+ }
+ 
++void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc);
++
++/* digikit: the inline block budget ran out, or an exit was requested. */
++void HELPER(uc_dk_block)(void *p, uint64_t pc)
++{
++    uc_dk_block_slow((struct uc_struct *)p, pc);
++}
++
+ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
+     uc_engine *uc = p;
+ 
+diff --git a/qemu/accel/tcg/tcg-runtime.h b/qemu/accel/tcg/tcg-runtime.h
+index 8ba10e1..6fa8175 100644
+--- a/qemu/accel/tcg/tcg-runtime.h
++++ b/qemu/accel/tcg/tcg-runtime.h
+@@ -260,4 +260,5 @@ DEF_HELPER_FLAGS_4(gvec_leu64, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, i32)
+ 
+ DEF_HELPER_FLAGS_5(gvec_bitsel, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, ptr, i32)
+ 
+-DEF_HELPER_2(check_exit_request, void, ptr, i32)
+\ No newline at end of file
++DEF_HELPER_2(check_exit_request, void, ptr, i32)
++DEF_HELPER_2(uc_dk_block, void, ptr, i64)
+\ No newline at end of file
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index 72f21c4..b3b91a0 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -61,7 +61,9 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+     if (uc_addr_is_exit(uc, tb->pc)) {
+         // This should catch that instruction is at the end
+         // and generate appropriate halting code.
++        tcg_ctx->dk_skip = true;   /* digikit: not a counted block */
+         gen_tb_start(tcg_ctx, db->tb);
++        tcg_ctx->dk_skip = false;
+         ops->tb_start(db, cpu);
+         db->num_insns++;
+         ops->insn_start(db, cpu);
+diff --git a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+index 8b484cb..993bcc5 100644
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -30,8 +30,64 @@ static inline void gen_io_end(TCGContext *tcg_ctx)
+     tcg_temp_free_i32(tcg_ctx, tmp);
+ }
+ 
++#ifdef TARGET_M68K
++/*
++ * digikit: the block budget (and the periodic timer folded into it) counted
++ * inline. Each block decrements env->dk_count; only when that goes negative,
++ * or an exit has been requested (icount_decr negative, as cpu_exit sets it),
++ * does it call out -- to the budget logic and then the usual exit check.
++ * Otherwise a block costs a load, a store and a branch instead of two helper
++ * calls. Every temporary is created on the side of the branch that uses it:
++ * a TCG temporary does not live across a branch.
++ */
++static inline void gen_dk_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
++{
++    TCGLabel *fast = gen_new_label(tcg_ctx);
++    TCGv_i32 c = tcg_temp_new_i32(tcg_ctx);
++    TCGv_i32 e = tcg_temp_new_i32(tcg_ctx);
++    TCGv_ptr puc;
++    TCGv_i64 pc;
++    TCGv_i32 zero;
++    const int cnt = (int)offsetof(CPUArchState, dk_count);
++    const int dec = (int)((intptr_t)offsetof(ArchCPU, neg.icount_decr.u32) -
++                          (intptr_t)offsetof(ArchCPU, env));
++
++    tcg_gen_ld_i32(tcg_ctx, c, tcg_ctx->cpu_env, cnt);
++    tcg_gen_subi_i32(tcg_ctx, c, c, 1);
++    tcg_gen_st_i32(tcg_ctx, c, tcg_ctx->cpu_env, cnt);
++    tcg_gen_ld_i32(tcg_ctx, e, tcg_ctx->cpu_env, dec);
++    tcg_gen_or_i32(tcg_ctx, c, c, e);
++    tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_GE, c, 0, fast);
++    tcg_temp_free_i32(tcg_ctx, e);
++    tcg_temp_free_i32(tcg_ctx, c);
++
++    /* The PC the block hook path syncs first (translator_loop's pc_sync):
++     * an exit from here resumes at it. Nothing has loaded the PC global
++     * yet in this block, so storing to its slot is safe. */
++    zero = tcg_const_i32(tcg_ctx, tb->pc);
++    tcg_gen_st_i32(tcg_ctx, zero, tcg_ctx->cpu_env,
++                   offsetof(CPUArchState, pc));
++    tcg_temp_free_i32(tcg_ctx, zero);
++    puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
++    pc = tcg_const_i64(tcg_ctx, tb->pc);
++    zero = tcg_const_i32(tcg_ctx, 0);
++    gen_helper_uc_dk_block(tcg_ctx, puc, pc);
++    gen_helper_check_exit_request(tcg_ctx, puc, zero);
++    tcg_temp_free_i32(tcg_ctx, zero);
++    tcg_temp_free_i64(tcg_ctx, pc);
++    tcg_temp_free_ptr(tcg_ctx, puc);
++    gen_set_label(tcg_ctx, fast);
++}
++#endif
++
+ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
+ {
++#ifdef TARGET_M68K
++    if (tcg_ctx->uc->dk_inline && !tcg_ctx->dk_skip) {
++        gen_dk_tb_start(tcg_ctx, tb);
++        return;
++    }
++#endif
+     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+     // Unicorn:
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index e01ff76..fb28b68 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -281,6 +281,7 @@ struct CPUState {
+ 
+     void *env_ptr; /* CPUArchState */
+     IcountDecr *icount_decr_ptr;
++    int32_t *dk_count_ptr; /* digikit: the target's inline budget count */
+ 
+     /* Accessed in parallel; all accesses must be atomic */
+     struct TranslationBlock *tb_jmp_cache[TB_JMP_CACHE_SIZE];
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+index 980eb9e..8c8d3ce 100644
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -705,6 +705,8 @@ struct TCGContext {
+ 
+     // Unicorn engine variables
+     struct uc_struct *uc;
++    /* digikit: leave this block out of the inline budget */
++    bool dk_skip;
+ 
+     /* qemu/target/i386/translate.c: global register indexes */
+     TCGv cpu_cc_dst, cpu_cc_src, cpu_cc_src2;
+diff --git a/qemu/target/m68k/cpu.c b/qemu/target/m68k/cpu.c
+index 9da0912..894e3b7 100644
+--- a/qemu/target/m68k/cpu.c
++++ b/qemu/target/m68k/cpu.c
+@@ -223,6 +223,7 @@ static void m68k_cpu_initfn(struct uc_struct *uc, CPUState *obj)
+ 
+     env->uc = uc;
+     cpu_set_cpustate_pointers(cpu);
++    cpu->parent_obj.dk_count_ptr = &env->dk_count;
+ }
+ 
+ static void m68k_cpu_class_init(CPUClass *c)
+diff --git a/qemu/target/m68k/cpu.h b/qemu/target/m68k/cpu.h
+index cc2c50e..450e122 100644
+--- a/qemu/target/m68k/cpu.h
++++ b/qemu/target/m68k/cpu.h
+@@ -113,6 +113,9 @@ typedef struct CPUM68KState {
+      */
+     uint64_t macc[4];
+     uint32_t macsr;
++    /* digikit: blocks left before the inline budget calls out
++     * (uc_digikit_inline_budget) */
++    int32_t dk_count;
+     uint32_t mac_mask;
+ 
+     /* MMU status.  */
+diff --git a/uc.c b/uc.c
+index 92508c5..f6dfb72 100644
+--- a/uc.c
++++ b/uc.c
+@@ -6,6 +6,7 @@
+ #if defined(UNICORN_HAS_OSXKERNEL)
+ #include <libkern/libkern.h>
+ #else
++#include <math.h>
+ #include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -1073,6 +1074,8 @@ static void clear_deleted_hooks(uc_engine *uc)
+ }
+ 
+ UNICORN_EXPORT
++static void dk_inline_flush(uc_engine *uc);
++
+ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
+                     uint64_t timeout, size_t count)
+ {
+@@ -1231,7 +1234,9 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
+         enable_emu_timer(uc, timeout * 1000); // microseconds -> nanoseconds
+     }
+ 
++    dk_inline_flush(uc);
+     uc->vm_start(uc);
++    dk_inline_flush(uc);
+ 
+     uc->nested_level--;
+ 
+@@ -3807,3 +3812,135 @@ uc_err uc_digikit_add_budget_timer_hook(uc_engine *uc, uc_hook *hh,
+     return uc_hook_add(uc, hh, UC_HOOK_BLOCK, (void *)dk_budget_timer_cb, p,
+                        1, 0);
+ }
++
++
++/*
++ * digikit: the block budget counted inline (see gen_dk_tb_start in
++ * qemu/include/exec/gen-icount.h). Behaves exactly as the budget hook, or
++ * the budget-and-timer hook, would, block for block, and those hooks must
++ * not be installed alongside it:
++ *
++ *  - The generated code counts env->dk_count down once per block and calls
++ *    uc_dk_block_slow when it goes negative (or an exit is requested).
++ *  - uc_dk_block_slow books the blocks the generated code let through
++ *    (uc->dk_k were handed out), runs the hook's logic for the current block,
++ *    then hands out as many blocks as can pass with nothing to do: each one
++ *    would only have counted (blocks++, left--, clock++).
++ *  - uc_emu_start, and uc_digikit_inline_sync, book what is outstanding and
++ *    hand out none, so the structures are exact whenever the caller can see
++ *    them and whatever the caller writes into them is read afresh.
++ */
++static void dk_book(uc_engine *uc, int64_t n)
++{
++    struct uc_digikit_budget *b = uc->dk_budget;
++    struct uc_digikit_timer *t = uc->dk_timer;
++
++    if (n <= 0) {
++        return;
++    }
++    b->blocks += n;
++    b->left -= n;
++    if (t) {
++        t->clock += (double)n;
++    }
++}
++
++static void dk_inline_flush(uc_engine *uc)
++{
++    int32_t *c;
++
++    if (!uc->dk_budget || !uc->cpu || !uc->cpu->dk_count_ptr) {
++        return;
++    }
++    c = uc->cpu->dk_count_ptr;
++    dk_book(uc, (int64_t)uc->dk_k - *c);
++    uc->dk_k = 0;
++    *c = 0;
++}
++
++void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc);
++void uc_dk_block_slow(struct uc_struct *uc, uint64_t pc)
++{
++    struct uc_digikit_budget *b = uc->dk_budget;
++    struct uc_digikit_timer *t = uc->dk_timer;
++    int32_t *c = uc->cpu->dk_count_ptr;
++    int64_t k;
++
++    if (!b) {
++        *c = 0x3fffffff;
++        return;
++    }
++    /* *c was already decremented for this block. */
++    dk_book(uc, (int64_t)uc->dk_k - ((int64_t)*c + 1));
++    uc->dk_k = 0;
++    *c = 0;
++
++    if (t) {
++        struct dk_budget_timer bt = {b, t};
++        dk_budget_timer_cb(uc, pc, 0, &bt);
++        jit_write_protect(uc->current_executable);
++    } else {
++        digikit_budget_cb(uc, pc, 0, b);
++    }
++    if (uc->stop_request) {
++        return;
++    }
++
++    /* Blocks that would only count: each needs left > 0 as it starts. */
++    k = b->left;
++    if (t && t->period > 0) {
++        if (t->pending && !t->deferred) {
++            k = 0;                     /* re-offered every block */
++        } else if (t->next < 0) {
++            k = 0;
++        } else {
++            /* clock + j < next for every handed-out block j */
++            double m = ceil(t->next - t->clock) - 1.0;
++            if (m < (double)k) {
++                k = m < 0 ? 0 : (int64_t)m;
++            }
++        }
++    }
++    if (k > 0x3fffffff) {
++        k = 0x3fffffff;
++    }
++    if (k < 0) {
++        k = 0;
++    }
++    uc->dk_k = (int32_t)k;
++    *c = (int32_t)k;
++}
++
++/* Count `b` (and, if not NULL, run `t`) inline instead of through a block
++ * hook; NULL `b` switches it off. Both must outlive the setting. Drops the
++ * translated code when the mode changes. */
++UNICORN_EXPORT
++uc_err uc_digikit_inline_budget(uc_engine *uc, struct uc_digikit_budget *b,
++                                struct uc_digikit_timer *t)
++{
++    bool on = b != NULL;
++
++    UC_INIT(uc);
++    dk_inline_flush(uc);
++    uc->dk_budget = b;
++    uc->dk_timer = on ? t : NULL;
++    uc->dk_k = 0;
++    if (uc->cpu->dk_count_ptr) {
++        *uc->cpu->dk_count_ptr = 0;
++    } else if (on) {
++        return UC_ERR_ARCH;
++    }
++    if (uc->dk_inline != on) {
++        uc->dk_inline = on;
++        uc->tb_flush(uc);
++    }
++    return UC_ERR_OK;
++}
++
++/* Book the blocks counted so far, so the budget and timer read exactly, and
++ * re-read them at the next block (after the caller changes either). */
++UNICORN_EXPORT
++void uc_digikit_inline_sync(uc_engine *uc)
++{
++    dk_inline_flush(uc);
++}
