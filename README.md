@@ -45,7 +45,7 @@ upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
   up and load projects, sounds and samples, including folder copies. See
   [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid).
 - **Low-latency live audio.** The lag from a key or controller to the
-  sound drops from about 370 ms to a 20 ms cushion on a Mac (80 ms
+  sound drops from about 370 ms to a 40 ms cushion on a Mac (80 ms
   elsewhere). `DIGIEMU_LIVE_MS=30` sets another cushion.
 - **Fewer dropouts and more speed.** Native timers, the emulator kept on
   the performance cores, and a real-time emulator thread on the Mac
@@ -65,7 +65,7 @@ From the code, this is what should carry over:
   quicker handling of controller input, and the two emulator speed-ups
   (native timers and the inline block budget, both in the patched Unicorn
   that `tools\install-patched-unicorn.ps1` builds).
-- **Mac only for now:** the 20 ms audio cushion (Windows plays through
+- **Mac only for now:** the 40 ms audio cushion (Windows plays through
   another sound backend and keeps 80 ms), keeping the emulator on the
   performance cores and the real-time emulator thread (both macOS calls),
   Transfer (the USB port is a virtual MIDI port, which Windows cannot
