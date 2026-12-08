@@ -104,6 +104,17 @@ fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/digitakt2-unicorn.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
+# Unicorn's configure wants pkg-config to exist, though it needs nothing from
+# it; without one (a stock Mac) it stops early, never sets CONFIG_INT128, and
+# Apple clang then fails in int128.h. A stand-in that knows no packages will do.
+if ! command -v pkg-config >/dev/null; then
+  mkdir -p "$work/bin"
+  printf '#!/bin/sh\ncase "$1" in --version) echo 0.29.2;; *) exit 1;; esac\n' \
+    >"$work/bin/pkg-config"
+  chmod +x "$work/bin/pkg-config"
+  export PATH="$work/bin:$PATH"
+fi
+
 git clone --quiet --branch 2.1.4 --depth 1 "$source" "$work/src"
 [[ $(git -C "$work/src" rev-parse HEAD) == "$commit" ]] || {
   echo "error: tag 2.1.4 did not resolve to expected commit" >&2
