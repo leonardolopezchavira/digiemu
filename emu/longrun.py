@@ -467,7 +467,11 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
             profile=chosen,
         )
 
-    if dsp:                            # see emu/dsp.py
+    # see emu/dsp.py. Not on a Model: its 0x8C000000 is the panel scanner
+    # (emu/modelboard.py hooks the same address), so the ready line was a
+    # second Python call on every scan read and write, for nothing.
+    from emu import modelboard as _mb
+    if dsp and not _mb.is_model(profile):
         from emu.dsp import install as install_dsp
         install_dsp(m, ev)
 
@@ -623,8 +627,8 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
     # The Model:Cycles and Model:Samples board (emu/modelboard.py): their
     # panel scan, audio codec and delay timer. Only an image with the Models'
     # scan handler gets it, so every other product's run and manifest are
-    # unchanged. Installed after emu/dsp.py's hook on 0x8C000002, so the
-    # panel's value is the one a read sees. The codec task's semaphore has a
+    # unchanged. emu/dsp.py's hook on 0x8C000002 is not installed on one.
+    # The codec task's semaphore has a
     # poster semscan cannot see, so it is never faked.
     from emu import modelboard as _modelboard
     board = _modelboard.install(m, ev, profile)

@@ -96,3 +96,50 @@ def interactive_thread():
         return fn(QOS_CLASS_USER_INTERACTIVE, 0) == 0
     except (OSError, AttributeError):
         return False
+
+
+# thread_policy_set (mach/thread_policy.h).
+THREAD_TIME_CONSTRAINT_POLICY = 2
+
+
+class _TimeConstraint(ctypes.Structure):
+    _fields_ = [('period', ctypes.c_uint32), ('computation', ctypes.c_uint32),
+                ('constraint', ctypes.c_uint32),
+                ('preemptible', ctypes.c_int32)]
+
+
+def realtime_thread(period_ms=5.0, computation_ms=4.0, constraint_ms=5.0):
+    """Make the calling thread a time-constraint (real-time) thread, as
+    macOS's own audio threads are: every `period_ms` it asks for
+    `computation_ms` of CPU within `constraint_ms`, ahead of every
+    ordinary thread however high its QoS class. -> True if it took.
+
+    The emulator thread runs in 5 ms chunks of emulated time and sleeps off
+    what it is ahead, which is that shape. A thread that overruns its
+    computation for long is put back among the ordinary ones by the kernel
+    for a while, which is no worse than interactive_thread().
+    """
+    if sys.platform != 'darwin':
+        return False
+    try:
+        libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+
+        class _Timebase(ctypes.Structure):
+            _fields_ = [('numer', ctypes.c_uint32),
+                        ('denom', ctypes.c_uint32)]
+        tb = _Timebase()
+        if libc.mach_timebase_info(ctypes.byref(tb)) != 0 or not tb.numer:
+            return False
+
+        def ticks(ms):
+            return int(ms * 1e6 * tb.denom / tb.numer)
+        libc.mach_thread_self.restype = ctypes.c_uint32
+        libc.thread_policy_set.argtypes = [ctypes.c_uint32, ctypes.c_uint32,
+                                           ctypes.c_void_p, ctypes.c_uint32]
+        policy = _TimeConstraint(ticks(period_ms), ticks(computation_ms),
+                                 ticks(constraint_ms), 1)
+        return libc.thread_policy_set(libc.mach_thread_self(),
+                                      THREAD_TIME_CONSTRAINT_POLICY,
+                                      ctypes.byref(policy), 4) == 0
+    except (OSError, AttributeError):
+        return False

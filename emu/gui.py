@@ -1505,6 +1505,11 @@ class Emulator(threading.Thread):
             # Live audio from here on: keep macOS from napping or
             # deprioritising the process when the window is in the back.
             macactivity.begin()
+            # And this thread (the emulator's: _live_write runs on it) a
+            # real-time one from here on, unless DIGIEMU_RT_THREAD=0.
+            if os.environ.get('DIGIEMU_RT_THREAD', '1') != '0':
+                print('[gui] real-time emulator thread: %s'
+                      % macactivity.realtime_thread(), flush=True)
             self._live_calm_t = time.time()
         if self._live_started and out.queued() == 0:
             # Ran dry (the emulator fell behind): build the cushion again
