@@ -95,6 +95,21 @@ class Panel(ctypes.Structure):
                 ('on_frame', PanelFrame), ('opaque', ctypes.c_void_p)]
 
 
+IdleCall = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32)
+IDLE_TX, IDLE_KICK = 1, 2
+
+
+class Idle(ctypes.Structure):
+    """Mirror of struct uc_digikit_idle (checked against its C size)."""
+    _fields_ = [('spins', ctypes.c_uint64), ('yield_every', ctypes.c_uint64),
+                ('yields', ctypes.c_uint64), ('passes', ctypes.c_uint64),
+                ('callbacks', ctypes.c_uint64),
+                ('b', ctypes.POINTER(Budget)), ('t', ctypes.POINTER(Timer)),
+                ('fast_idle', ctypes.c_uint32),
+                ('tx_pending', ctypes.c_uint32),
+                ('on_idle', IdleCall), ('opaque', ctypes.c_void_p)]
+
+
 def _fn(name, restype, argtypes):
     f = getattr(_uclib, name, None) if _uclib is not None else None
     if f is not None:
@@ -123,6 +138,10 @@ _panel_install = _fn('uc_digikit_panel_install', ctypes.c_int,
                      [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
                       ctypes.c_void_p])
 _panel_size = _fn('uc_digikit_panel_size', ctypes.c_size_t, [])
+_idle_add = _fn('uc_digikit_idle_add', ctypes.c_int,
+                 [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                  ctypes.c_uint64, ctypes.c_void_p])
+_idle_size = _fn('uc_digikit_idle_size', ctypes.c_size_t, [])
 _hook_del = _fn('uc_hook_del', ctypes.c_int, [ctypes.c_void_p, ctypes.c_size_t])
 _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
 _set_options = _fn('uc_digikit_set_options', ctypes.c_int,
@@ -172,6 +191,14 @@ def panel_available(uc):
     return (_panel_install is not None and _handle(uc) is not None
             and _panel_size is not None
             and _panel_size() == ctypes.sizeof(Panel))
+
+
+def idle_available(uc):
+    """-> True when this library counts the idle spins itself
+    (patches/unicorn-2.1.4-m68k-digikit-idle.patch), and has the native
+    block budget the fast idle credits."""
+    return (_idle_add is not None and _idle_size is not None
+            and _idle_size() == ctypes.sizeof(Idle) and budget_available(uc))
 
 
 def options_supported():
@@ -282,3 +309,45 @@ class NativePanel:
         err = _panel_install(_handle(uc), self.hooks, ctypes.byref(state))
         if err:
             raise RuntimeError('uc_digikit_panel_install failed: %d' % err)
+
+
+class NativeIdle:
+    """The idle spins counted natively on one engine (emu/longrun.py's
+    do_halt): `kick()` is called for each vector-32 reschedule due, `tx()`
+    while `state.tx_pending` is set. `attach(stepper)` gives it a
+    _FastStepper's native budget (and timer) for fast idle. Keep the object
+    alive as long as the engine runs."""
+
+    def __init__(self, uc, addresses, yield_every, fast_idle, kick, tx):
+        self.state = Idle()
+        self.state.yield_every = int(yield_every)
+        self.state.fast_idle = 1 if fast_idle else 0
+
+        def call(_opaque, what):
+            try:
+                if what & IDLE_TX:
+                    tx()
+                if what & IDLE_KICK:
+                    kick()
+            except Exception as exc:                # noqa: BLE001
+                # Nothing may escape into the engine.
+                print('[native] idle callback failed: %r' % (exc,), flush=True)
+        self._call = IdleCall(call)
+        self.state.on_idle = self._call
+        handle = _handle(uc)
+        self.hooks = []
+        for address in addresses:
+            h = ctypes.c_size_t()
+            err = _idle_add(handle, ctypes.byref(h), address,
+                            ctypes.byref(self.state))
+            if err:
+                raise RuntimeError('uc_digikit_idle_add failed: %d' % err)
+            self.hooks.append(h)
+        self._keep = None
+
+    def attach(self, budget, timer=None):
+        """Credit fast idle to `budget` (a Budget), clamped to `timer` (a
+        Timer) when given. Both must outlive the hooks."""
+        self._keep = (budget, timer)
+        self.state.b = ctypes.pointer(budget)
+        self.state.t = ctypes.pointer(timer) if timer is not None else None

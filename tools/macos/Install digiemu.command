@@ -66,7 +66,7 @@ import sys, unicorn
 from emu import native
 uc = unicorn.Uc(unicorn.UC_ARCH_M68K, unicorn.UC_MODE_BIG_ENDIAN)
 # The newest patch: a library built before it is built again.
-sys.exit(0 if native.panel_available(uc) else 1)
+sys.exit(0 if native.idle_available(uc) else 1)
 PY
 then
   print "Already built."

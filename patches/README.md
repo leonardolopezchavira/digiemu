@@ -1,6 +1,6 @@
 # Patches
 
-Ten diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Eleven diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -27,6 +27,7 @@ order, each against the tree with the ones before it applied:
   `qemu/include/hw/core/cpu.h`, `qemu/include/tcg/tcg.h`,
   `qemu/target/m68k/cpu.c` and `cpu.h`, and `uc.c`.
 - `unicorn-2.1.4-m68k-digikit-panel.patch` appends to `uc.c`.
+- `unicorn-2.1.4-m68k-digikit-idle.patch` appends to `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -54,7 +55,15 @@ and PIT1's PCSR, about 30 accesses a scan frame and 15,000 a second) without
 a Python hook per access. Python keeps the input queues and is called back
 only at a frame start while input waits (`emu/modelboard.py`,
 `NativeModelPanel`; `DIGIEMU_NATIVE_PANEL=0` turns it off). What the guest
-reads is the same frame for frame (tests/test_native_panel.py).
+reads is the same frame for frame (tests/test_native_panel.py). It took a
+free-running M1 from 1.526x to 1.563x of real time (2026-12-08). The
+eleventh is speed too, and optional: it counts the firmware's idle spins
+(`bra.s *`, `emu/longrun.py`'s do_halt) natively, with the same fast-idle
+credit to the block budget and the same vector-32 kick every `idle_yield`
+spins; Python is called only for a kick or a queued UART8 transmit
+completion (`_native_idle`; `DIGIEMU_NATIVE_IDLE=0` turns it off). The
+budget, timer, kicks and registers are the same step for step
+(tests/test_native_idle.py).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

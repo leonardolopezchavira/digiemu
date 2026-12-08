@@ -1,0 +1,101 @@
+diff --git a/uc.c b/uc.c
+index f679b0a..94636e4 100644
+--- a/uc.c
++++ b/uc.c
+@@ -4102,3 +4102,96 @@ size_t uc_digikit_panel_size(void)
+ {
+     return sizeof(struct uc_digikit_panel);
+ }
++
++/*
++ * digikit native idle spin (patches/unicorn-2.1.4-m68k-digikit-idle.patch)
++ *
++ * The firmware's idle loops (`bra.s *`, emu/longrun.py's do_halt): each pass
++ * counts a spin; with fast idle, the rest of the step's block budget is
++ * credited as spun and the step ends (_FastStepper.idle_skip, clamped to a
++ * native timer due sooner); every `yield_every` spins the scheduler is
++ * kicked with vector 32. Counted here with no Python call per pass; Python
++ * is called back only for what it must do itself: a queued UART8 transmit
++ * completion (`tx_pending`) and the vector-32 kick.
++ */
++struct uc_digikit_idle {
++    uint64_t spins;         /* passes, plus the blocks fast idle credited */
++    uint64_t yield_every;   /* a kick every this many spins */
++    uint64_t yields;        /* kicks asked of Python */
++    uint64_t passes;        /* hook calls */
++    uint64_t callbacks;
++    struct uc_digikit_budget *b;   /* the step budget; NULL: no fast idle */
++    struct uc_digikit_timer *t;    /* the native timer in it, or NULL */
++    uint32_t fast_idle;
++    uint32_t tx_pending;    /* Python has a transmit completion queued */
++    void (*on_idle)(void *opaque, uint32_t what);   /* 1: tx, 2: kick */
++    void *opaque;
++};
++
++#define DK_IDLE_TX 1u
++#define DK_IDLE_KICK 2u
++
++static void dk_idle_cb(uc_engine *uc, uint64_t address, uint32_t size,
++                       void *user_data)
++{
++    struct uc_digikit_idle *s = user_data;
++    struct uc_digikit_budget *b = s->b;
++    struct uc_digikit_timer *t = s->t;
++    uint64_t every = s->yield_every ? s->yield_every : 1;
++    uint64_t before = s->spins / every;
++    int64_t blocks;
++
++    s->passes++;
++    s->spins++;
++    if (s->tx_pending && s->on_idle) {
++        s->callbacks++;
++        s->on_idle(s->opaque, DK_IDLE_TX);
++    }
++    if (s->fast_idle && b) {
++        if (uc->dk_inline) {
++            dk_inline_flush(uc);       /* left, blocks, clock exact */
++        }
++        blocks = b->left;
++        if (blocks > 0) {
++            if (t && t->period > 0 && t->next >= 0) {
++                double m = ceil(t->next - t->clock);
++                int64_t due = m < 1.0 ? 1 : (int64_t)m;
++                if (due < blocks) {
++                    blocks = due;
++                }
++            }
++            b->blocks += blocks;
++            b->left = b->left - blocks > 0 ? b->left - blocks : 0;
++            if (t) {
++                t->clock += (double)blocks;
++            }
++            if (uc->dk_inline) {
++                dk_inline_flush(uc);   /* re-read at the next block */
++            }
++            s->spins += (uint64_t)blocks;
++        }
++    }
++    if (s->spins / every != before) {
++        s->yields++;
++        if (s->on_idle) {
++            s->callbacks++;
++            s->on_idle(s->opaque, DK_IDLE_KICK);
++        }
++    }
++}
++
++/* Hook the idle spin at `address` to `s` (which must outlive the hook). */
++UNICORN_EXPORT
++uc_err uc_digikit_idle_add(uc_engine *uc, uc_hook *hh, uint64_t address,
++                           struct uc_digikit_idle *s)
++{
++    return uc_hook_add(uc, hh, UC_HOOK_CODE, (void *)dk_idle_cb, s, address,
++                       address);
++}
++
++/* The struct's size, so Python can check its ctypes mirror matches. */
++UNICORN_EXPORT
++size_t uc_digikit_idle_size(void)
++{
++    return sizeof(struct uc_digikit_idle);
++}
