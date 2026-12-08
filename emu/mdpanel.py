@@ -54,7 +54,7 @@ import sys
 
 from emu import config, dtpanel
 from emu import device as devices
-from emu.dtpanel import AMBER, DIM, EDGE, LED_OFF, PLAY_C, REC_C, TEXT
+from emu.dtpanel import AMBER, PLAY_C, REC_C
 from emu.dtpanel import DigitaktPanel
 
 # Legend styles: FUNC, a FUNCTION combination (underlined, amber); ALT,
@@ -162,12 +162,25 @@ PAGE_LED_Y = 506
 PAGE_LED_S = 10
 KNOB_LED_S = 9
 
-# The Model:Cycles' two coloured knobs: LEVEL/DATA is blue and MAIN VOLUME
-# white, as on the hardware. (fill, outline, mark), as
-# DigitaktPanel.KNOB_COLORS.
+# The Model:Cycles' coloured knobs, as on the hardware: LEVEL/DATA blue,
+# MAIN VOLUME white, REVERB SIZE and DELAY TIME a greyish rose; the rest are
+# CYCLES_THEME's KNOB_C. (fill, outline, mark), as DigitaktPanel.KNOB_COLORS.
 CYCLES_KNOB_COLORS = {
-    'LEVEL/DATA': ('#3d86c6', '#6aa7dc', '#e8f1fa'),
-    'VOLUME': ('#ecebe6', '#ffffff', '#3a3f46'),
+    'LEVEL/DATA': ('#4f86a8', '#6f9fc0', '#e8f1fa'),
+    'VOLUME': ('#e6e4df', '#f5f4f0', '#55585b'),
+    'REVERB SIZE': ('#a08f8d', '#b3a4a2', '#5d5352'),
+    'DELAY TIME': ('#a08f8d', '#b3a4a2', '#5d5352'),
+}
+
+# The Model:Cycles' light grey case, colours taken from a photo of the
+# hardware: DigitaktPanel's panel colours (its dialogs stay dark).
+CYCLES_THEME = {
+    'BG_C': '#979893', 'FACE_C': '#a3a6a9', 'EDGE_C': '#6e7173',
+    'TEXT_C': '#2e2f2c', 'DIM_C': '#5a5b57',
+    'LIT_C': '#bfc2c5', 'LIT_EDGE_C': '#55585b', 'LIT_TEXT_C': '#1d1e1c',
+    'LED_OFF_C': '#2c2d28', 'HEADER_C': '#8b8c88', 'WORDMARK_C': '#2a2b29',
+    'KNOB_C': ('#6d6f71', '#55585a', '#a6a8aa'),
+    'FUNC_LEGEND_C': '#3f403c',
 }
 
 # DIGIEMU_LED_PROBE: the unclaimed matrix LEDs, numbered, along the bottom.
@@ -245,6 +258,7 @@ class ModelPanel(DigitaktPanel):
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
     SCREEN_SCALE = SCREEN_SCALE
     UNDRAWN_KEYS = tuple(KNOB_PUSH.values())
+    FUNC_LEGEND_C = FUNC_C
 
     def __init__(self, snapshot, syx=None, **kw):
         dev = _product(syx)
@@ -257,6 +271,8 @@ class ModelPanel(DigitaktPanel):
             self.SAMPLES = getattr(dev, 'short', None) == 'ms'
             if getattr(dev, 'short', None) == 'mc':
                 self.KNOB_COLORS = CYCLES_KNOB_COLORS
+                for attr, value in CYCLES_THEME.items():
+                    setattr(self, attr, value)
         self.BUTTONS, self.ENCODERS = layout(name)
         super().__init__(snapshot, syx=syx, **kw)
 
@@ -281,7 +297,8 @@ class ModelPanel(DigitaktPanel):
         x = cx - sum(f.measure(text) for text, _s, f in fonts) / 2
         for text, style, f in fonts:
             c.create_text(x, top, text=text, anchor='nw', font=f,
-                          fill=FUNC_C if style == FUNC else DIM)
+                          fill=(self.FUNC_LEGEND_C if style == FUNC
+                                else self.DIM_C))
             x += f.measure(text)
 
     def _draw_caption(self, x, y, w, h, sub):
@@ -303,7 +320,8 @@ class ModelPanel(DigitaktPanel):
             else:
                 c.create_text(x, y + r + 4,
                               text='\n'.join(knob_label_lines(label)),
-                              fill=TEXT, font=('Helvetica', 8, 'bold'),
+                              fill=self.TEXT_C,
+                              font=('Helvetica', 8, 'bold'),
                               justify='center', anchor='n')
                 below = y + r + 18
             legend = KNOB_LEGEND.get(label)
@@ -315,7 +333,8 @@ class ModelPanel(DigitaktPanel):
             if spec and label in self.codes:
                 x, y, w, h = spec[:4]
                 line = c.create_line(x + w / 2 - 7, y + h - 12,
-                                     x + w / 2 + 7, y + h - 12, fill=DIM,
+                                     x + w / 2 + 7, y + h - 12,
+                                     fill=self.DIM_C,
                                      width=2)
                 self._bind_button(line, self.codes[label])
         self._draw_knob_leds()
@@ -352,10 +371,10 @@ class ModelPanel(DigitaktPanel):
         leds = tuple(getattr(dev, 'page_leds', ()) or ())
         c = self.canvas
         for i, (led, box) in enumerate(zip(leds, page_led_boxes(len(leds)))):
-            sq = c.create_rectangle(*box, fill=LED_OFF, outline=EDGE)
+            sq = c.create_rectangle(*box, fill=self.LED_OFF_C, outline=self.EDGE_C)
             c.create_text((box[0] + box[2]) / 2, box[3] + 2,
                           text='%d:%d' % (i + 1, len(leds)), anchor='n',
-                          fill=DIM, font=('Helvetica', 7))
+                          fill=self.DIM_C, font=('Helvetica', 7))
             self.page_items.append((led, sq))
 
     def _draw_knob_leds(self):
@@ -368,7 +387,7 @@ class ModelPanel(DigitaktPanel):
             if spec is None:
                 continue
             sq = self.canvas.create_rectangle(*knob_led_box(spec),
-                                              fill=LED_OFF, outline=EDGE)
+                                              fill=self.LED_OFF_C, outline=self.EDGE_C)
             self.page_items.append((led, sq))
 
     def _draw_led_probe(self):
@@ -385,14 +404,14 @@ class ModelPanel(DigitaktPanel):
         claimed = set(getattr(dev, 'leds', {}))
         free = [led for led in range(LED_ROWS * 8) if led not in claimed]
         c = self.canvas
-        c.create_text(24, PROBE_Y, text='LED probe', anchor='w', fill=DIM,
+        c.create_text(24, PROBE_Y, text='LED probe', anchor='w', fill=self.DIM_C,
                       font=('Helvetica', 8))
         for i, led in enumerate(free):
             x = 100 + i * 30
             sq = c.create_rectangle(x, PROBE_Y - 6, x + 12, PROBE_Y + 6,
-                                    fill=LED_OFF, outline=EDGE)
+                                    fill=self.LED_OFF_C, outline=self.EDGE_C)
             c.create_text(x + 6, PROBE_Y + 8, text=str(led), anchor='n',
-                          fill=DIM, font=('Helvetica', 7))
+                          fill=self.DIM_C, font=('Helvetica', 7))
             self.page_items.append((led, sq))
 
     def press(self, code, event=None):
