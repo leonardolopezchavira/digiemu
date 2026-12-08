@@ -1166,9 +1166,16 @@ class Emulator(threading.Thread):
             # A chunk of about 5 emulated ms: BUDGET instructions is that at
             # the stock rate, but a fraction of it once audio raises the rate.
             budget = max(BUDGET, pits.sources[0].ips // 200)
+            yield_to = (self.inbox if self._board is not None
+                        and self.held is not None else None)
+            # On a Model, input that arrives meanwhile ends the chunk at the
+            # next timer deadline (a fraction of a millisecond) instead of
+            # waiting out its 5 ms: its panel takes everything queued at once
+            # (_drain_model_input), so the queue is empty when a chunk starts.
             pc, executed, stop = spin(m, pc, budget, pits=pits, fast=self.fast,
                                       async_events=tuple(self._audio_sources)
-                                      + (self.midi_in,) + midi_events)
+                                      + (self.midi_in,) + midi_events,
+                                      yield_to=yield_to)
             if stop != 'limit':
                 self.stats['status'] = 'halted: %s' % stop
                 # Also to stdout: the status label is invisible to anyone
@@ -1449,11 +1456,14 @@ class Emulator(threading.Thread):
             self._audio_t, self._audio_mark = now, self.audio_frames
 
     # Audio queued before live output starts, and again after it runs dry:
-    # it absorbs the pacing's jitter. On a Mac 30 ms is as short as played
-    # well with a controller (20 dropped out while recording); elsewhere it
-    # stays 80 (a Windows sleep can be 15 ms). A dropout raises it for a
-    # while (LIVE_GROW_MS), and DIGIEMU_LIVE_MS sets it.
-    LIVE_PREBUFFER_MS = 30 if sys.platform == 'darwin' else 80
+    # it absorbs the pacing's jitter. On a Mac the output is low_latency
+    # (audioout._AudioQueueOut): no block of audio waits unsent and the
+    # queue is measured to the sample, so this is the whole cushion. 20 ms
+    # there holds what 30 ms of whole blocks did, which was as short as
+    # played well with a controller (20 of whole blocks dropped out while
+    # recording). Elsewhere it stays 80 (a Windows sleep can be 15 ms). A
+    # dropout raises it for a while (LIVE_GROW_MS); DIGIEMU_LIVE_MS sets it.
+    LIVE_PREBUFFER_MS = 20 if sys.platform == 'darwin' else 80
     # The live output's block. The emulator is paced to keep the queue at
     # live_target_ms (_run); its 40 blocks are only headroom.
     LIVE_BLOCK_MS = 10
@@ -1485,8 +1495,8 @@ class Emulator(threading.Thread):
                 return
             try:
                 out = self._live_out = audioout.WaveOut(
-                    self.audio_cfg['rate'], 2, buffers=40,
-                    block_ms=self.LIVE_BLOCK_MS)
+                    self.audio_cfg['rate'], 2, buffers=64,
+                    block_ms=self.LIVE_BLOCK_MS, low_latency=True)
             except OSError as exc:
                 self._live_error = str(exc)
                 print('[gui] live audio unavailable: %s' % exc, flush=True)
@@ -1504,6 +1514,8 @@ class Emulator(threading.Thread):
             self.live_target_ms = min(self.LIVE_MAX_MS,
                                       self.live_target_ms + self.LIVE_GROW_MS)
             self._live_calm_t = time.time()
+            print('[gui] live audio ran dry (%d so far): cushion now %d ms'
+                  % (self.live_underruns, self.live_target_ms), flush=True)
         self._live_buf += pcm
         if not self._live_started:
             need = self.audio_cfg['rate'] * 4 * self.live_target_ms // 1000
@@ -1525,9 +1537,15 @@ class Emulator(threading.Thread):
         if self._live_out is not None:
             self._live_out.gain = self._volume
 
+    def _out_queued_ms(self, out):
+        queued_ms = getattr(out, 'queued_ms', None)
+        if queued_ms is not None:
+            return queued_ms()
+        return out.queued() * self.LIVE_BLOCK_MS
+
     def live_latency_ms(self):
         out = self._live_out
-        return 0 if out is None else out.queued() * self.LIVE_BLOCK_MS
+        return 0 if out is None else int(self._out_queued_ms(out))
 
     def _live_queued_s(self):
         """-> seconds of audio the output device holds and has not played,
@@ -1537,7 +1555,7 @@ class Emulator(threading.Thread):
         if (out is None or not self._live_started or not self.audio_live
                 or self.audio_muted):
             return None
-        return out.queued() * self.LIVE_BLOCK_MS / 1000.0
+        return self._out_queued_ms(out) / 1000.0
 
     def _start_usb(self, m):
         """Open the USB MIDI port (emu/usbrpc.py), for a window, when the

@@ -1016,7 +1016,7 @@ def attach_native_timer(m, pits, ch):
 
 
 def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
-         fast=False, async_events=()):
+         fast=False, async_events=(), yield_to=None):
     """Run in chunks. -> (pc, executed, stop_reason).
 
     Pass `pits` (an emu.pit.Pits) to run to each timer deadline exactly
@@ -1080,6 +1080,11 @@ def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
     as emu.cftiming.CycleStepper, whose steps are core cycles: the timers
     passed in `pits` must then count cycles too (their `ips` set to the
     core clock).
+
+    `yield_to`: a container (the GUI's input queue) whose filling ends the
+    call early, at the next step boundary -- a timer deadline in `pits`
+    mode, so the instruction stream is the same as any other split. Input
+    then reaches the firmware within a step, not a whole chunk, later.
     """
     deferred = getattr(m, '_checkpoint_deferred_restore', None)
     if deferred is not None:
@@ -1147,6 +1152,8 @@ def spin(m, pc, instrs, chunk=500_000, on_chunk=None, tick=False, pits=None,
             pc = m.uc.reg_read(UC_M68K_REG_PC)
         if tick and (m.uc.reg_read(UC_M68K_REG_SR) & 0x0700) != 0x0700:
             m.raise_vector(32); pc = m.uc.reg_read(UC_M68K_REG_PC)
+        if yield_to:
+            break
     return pc, done, stop
 
 
