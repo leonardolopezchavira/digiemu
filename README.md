@@ -56,6 +56,22 @@ upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
   `Open Model Samples.command`. They resume the last session and rebuild
   first when the +Drive changed (after a Transfer copy, say).
 
+**Tested on a Mac only.** All of the above was built and tested on an
+Apple silicon Mac (an M1 MacBook Air) and has not been tried on Windows.
+From the code, this is what should carry over:
+
+- **Expected to work on Windows:** the panel (layout, cases, legends, LEDs,
+  DATA push), the MIDI controller window and the BeatStep Pro layout, the
+  quicker handling of controller input, and the two emulator speed-ups
+  (native timers and the inline block budget, both in the patched Unicorn
+  that `tools\install-patched-unicorn.ps1` builds).
+- **Mac only for now:** the 20 ms audio cushion (Windows plays through
+  another sound backend and keeps 80 ms), keeping the emulator on the
+  performance cores and the real-time emulator thread (both macOS calls),
+  Transfer (the USB port is a virtual MIDI port, which Windows cannot
+  create without a loopback driver such as loopMIDI), and the one-click
+  launchers.
+
 
 ## Quick start (Windows)
 
