@@ -64,7 +64,7 @@ import sys
 import time
 import tkinter as tk
 
-from emu import audioout, config, controller, macactivity
+from emu import audioout, beatsteppro, config, controller, macactivity
 from emu.gui import ON, OFF, Emulator, H, W
 
 # RGB for each framebuffer byte value: zero is off, anything else on.
@@ -648,6 +648,7 @@ class DigitaktPanel(tk.Tk):
                           justify='left')
         mode = ttk.Combobox(side, state='readonly', width=12,
                             values=controller.MODES)
+        note = {'text': ''}           # shown while not learning
 
         def learn():
             name = selected()
@@ -674,6 +675,15 @@ class DigitaktPanel(tk.Tk):
                    command=ctl.finish_learn).pack(fill='x', pady=(4, 0))
         ttk.Button(side, text='Clear', command=clear).pack(fill='x',
                                                           pady=(4, 0))
+        if getattr(self.emu.device, 'panel_kind', None) == 'model':
+
+            def beatstep():
+                n = beatsteppro.apply(ctl, self.emu.device)
+                note['text'] = ('BeatStep Pro layout: %d bindings. Load '
+                                'its MCC project and press CNTRL.' % n)
+
+            ttk.Button(side, text='BeatStep Pro layout',
+                       command=beatstep).pack(fill='x', pady=(4, 0))
         tk.Label(side, text='Knob mode', bg=BG, fg=DIM,
                  font=('Helvetica', 9)).pack(anchor='w', pady=(12, 0))
         mode.pack(fill='x')
@@ -706,7 +716,7 @@ class DigitaktPanel(tk.Tk):
                 except OSError as exc:
                     self._note('Controller bindings not saved: %s' % exc)
             status['text'] = ('Learning %s: move a control...' % ctl.learning
-                              if ctl.learning else '')
+                              if ctl.learning else note['text'])
             if ctl.last:
                 last['text'] = 'Last: ' + controller._describe(ctl.last)
             win.after(150, poll)

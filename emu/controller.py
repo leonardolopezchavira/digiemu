@@ -32,9 +32,14 @@ How an encoder binding reads a CC's value, `mode`:
   (most endless-encoder controllers, Elektron's own "relative").
 - "offset64": relative, offset -- 65 is one step clockwise, 63 one back.
 - "signmag": relative, sign and magnitude -- 1..63 clockwise, 65..127 back.
+- "auto": relative, either "offset64" (a value from 33 to 95) or "twos"
+  (any other), told apart per message -- the Arturia BeatStep Pro's
+  "Relative #1" and "Relative #2" both read right.
 - "absolute": 0..127; the change from the last value is turned.
 
 `scale` multiplies the steps (0.5 for half speed, fractions carry over).
+`tap`: true makes a key binding press and let go of the key at once on any
+non-zero value, for a button that sends no release (a transport button's CC).
 `learn` binds the next control that moves, and guesses `mode` from the
 values it sends.
 
@@ -52,7 +57,7 @@ from emu import midi
 
 ENCODER, KEY, PAD = 'encoder', 'key', 'pad'
 CC, NOTE = 'cc', 'note'
-MODES = ('twos', 'offset64', 'signmag', 'absolute')
+MODES = ('twos', 'offset64', 'signmag', 'auto', 'absolute')
 MAX_STEPS = 16              # per message: an accelerated spin, clamped
 LEARN_SAMPLES = 6           # values the mode guess looks at
 
@@ -66,6 +71,9 @@ def relative_steps(value, mode):
         return value - 64
     if mode == 'signmag':
         return -(value - 64) if value >= 64 else value
+    if mode == 'auto':
+        return value - 64 if 33 <= value <= 95 else \
+            relative_steps(value, 'twos')
     raise ValueError('not a relative mode: %r' % (mode,))
 
 
@@ -92,6 +100,41 @@ def guess_mode(values):
     return 'absolute'
 
 
+REALTIME_TRANSPORT = (0xFA, 0xFB, 0xFC)      # START, CONTINUE, STOP
+_DATA_BYTES = {0x80: 2, 0x90: 2, 0xA0: 2, 0xB0: 2, 0xC0: 1, 0xD0: 1,
+               0xE0: 2}
+
+
+def split(msg):
+    """-> the channel messages in `msg`, one bytes each, in order. SysEx and
+    system messages are left out, a SysEx that a status byte cuts short
+    included; a channel message's data bytes after its first carry its
+    status on (running status)."""
+    out, status, cur, in_sysex = [], None, None, False
+    for byte in msg:
+        if byte >= 0xF8:                      # real-time: anywhere, alone
+            continue
+        if byte == 0xF0:
+            in_sysex, status, cur = True, None, None
+            continue
+        if byte >= 0x80:
+            in_sysex = False
+            if byte >= 0xF0:                  # F7 and system common
+                status, cur = None, None
+                continue
+            status, cur = byte, [byte]
+            continue
+        if in_sysex or status is None:
+            continue
+        if cur is None:
+            cur = [status]
+        cur.append(byte)
+        if len(cur) == 1 + _DATA_BYTES[status & 0xF0]:
+            out.append(bytes(cur))
+            cur = None
+    return out
+
+
 def parse(msg):
     """-> (source, channel 1..16, number, value) for a CC, note-on or
     note-off (a note-off's value is 0), or None for anything else."""
@@ -112,7 +155,7 @@ class Binding:
     """One controller control -> one panel control."""
 
     def __init__(self, source, channel, number, target, mode=None,
-                 scale=1.0):
+                 scale=1.0, tap=False):
         if source not in (CC, NOTE):
             raise ValueError('source must be "cc" or "note", not %r'
                              % (source,))
@@ -126,6 +169,7 @@ class Binding:
         self.target = str(target)
         self.mode = mode
         self.scale = float(scale)
+        self.tap = bool(tap)
         self._last = None             # absolute: the last value
         self._carry = 0.0             # scale's fraction
 
@@ -153,19 +197,22 @@ class Binding:
             out['mode'] = self.mode
         if self.scale != 1.0:
             out['scale'] = self.scale
+        if self.tap:
+            out['tap'] = True
         return out
 
     @classmethod
     def from_json(cls, d):
         return cls(d['source'], d.get('channel'), d['number'], d['target'],
-                   d.get('mode'), d.get('scale', 1.0))
+                   d.get('mode'), d.get('scale', 1.0), d.get('tap', False))
 
     def describe(self):
         ch = 'any channel' if self.channel is None else 'ch %d' % self.channel
         what = 'CC %d' % self.number if self.source == CC else \
             'note %d' % self.number
         mode = ' (%s)' % self.mode if self.mode else ''
-        return '%s, %s%s' % (what, ch, mode)
+        tap = ' (tap)' if self.tap else ''
+        return '%s, %s%s%s' % (what, ch, mode, tap)
 
 
 class Controller:
@@ -232,6 +279,14 @@ class Controller:
             self.bindings.append(binding)
         self._changed()
 
+    def replace_all(self, bindings):
+        """Use `bindings` in place of every binding there is (a ready-made
+        layout, emu/beatsteppro.py)."""
+        with self._lock:
+            self.bindings = list(bindings)
+            self._learning = self._learnt = None
+        self._changed()
+
     def unbind(self, target):
         with self._lock:
             self.bindings = [b for b in self.bindings if b.target != target]
@@ -264,8 +319,27 @@ class Controller:
     # -- messages -------------------------------------------------------------
     def handle(self, msg):
         """One message from the controller. -> True if a binding (or learn)
-        took it, False to let it go on to the DIN port."""
-        ev = parse(bytes(msg))
+        took it, False to let it go on to the DIN port.
+
+        A packet holding several messages (macOS can hand over a transport
+        button's MMC, real-time byte and CC as one, the CC inside a broken
+        SysEx) is split, and each message in it is played; such a packet
+        goes no further. START, CONTINUE and STOP are dropped while a
+        binding taps a key (a transport button bound to PLAY or STOP), so
+        the firmware is not started twice by one press."""
+        msg = bytes(msg)
+        if len(msg) == 1 and msg[0] in REALTIME_TRANSPORT:
+            with self._lock:
+                return any(b.tap for b in self.bindings)
+        parts = split(msg)
+        if len(parts) > 1 or (parts and parts[0] != msg):
+            for part in parts:
+                self._handle_one(part)
+            return True
+        return self._handle_one(msg)
+
+    def _handle_one(self, msg):
+        ev = parse(msg)
         if ev is None:
             return False
         source, channel, number, value = ev
@@ -292,6 +366,10 @@ class Controller:
             if value:
                 self._send('press', code, value)
             else:
+                self._send('release', code, 0)
+        elif hit.tap:
+            if value:
+                self._send('press', code, 0)
                 self._send('release', code, 0)
         else:
             self._send('press' if value else 'release', code, 0)
@@ -341,13 +419,22 @@ class Controller:
         self._changed()
 
 
+# A key named as a knob is that knob's push switch. The Models' firmware
+# calls the LEVEL/DATA knob's push "PITCH" (emu/mdpanel.py KNOB_PUSH).
+KEY_ALIASES = {'model': {'PITCH': 'DATA PUSH'}}
+
+
 def panel_controls(device):
     """-> {name: (kind, code)} for `device`'s window: its encoders, its pads
     and its other keys, by the names the window shows."""
     if device is None:
         return {}
     out = {}
+    knobs = set((getattr(device, 'encoder_labels', None) or {}).values())
+    aliases = KEY_ALIASES.get(getattr(device, 'panel_kind', None), {})
     for code, name in (getattr(device, 'labels', None) or {}).items():
+        if name in knobs:             # a knob's push switch, named as it
+            name = aliases.get(name, name + ' PUSH')
         out[name] = (PAD if code in (getattr(device, 'pads', None) or {})
                      else KEY, code)
     for code, name in (getattr(device, 'encoder_labels', None) or {}).items():
@@ -370,7 +457,7 @@ def translate(bindings, source_device, device):
             skipped.append(b.target)
             continue
         out.append(Binding(b.source, b.channel, b.number, name, b.mode,
-                           b.scale))
+                           b.scale, b.tap))
     return out, skipped
 
 
