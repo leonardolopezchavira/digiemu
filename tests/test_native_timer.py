@@ -44,6 +44,8 @@ def words(*ws):
     native.timer_available(Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN)),
     'this Unicorn has no native timer')
 class NativeTimerTest(unittest.TestCase):
+    INLINE = False
+
     def machine(self, sr=0x2000, level=3, masked=False, trampoline=False):
         uc = Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN)
         uc.ctl_set_cpu_model(m68k_const.UC_CPU_M68K_CFV4E)
@@ -58,7 +60,7 @@ class NativeTimerTest(unittest.TestCase):
         uc.reg_write(reg('SR'), sr)      # before A7: SR can bank the stack
         uc.reg_write(reg('A7'), STACK)
         native.enable_options(uc, native.NATIVE_RTE)
-        nb = native.NativeBudgetTimer(uc)
+        nb = native.NativeBudgetTimer(uc, inline=self.INLINE)
         t = nb.timer
         t.vbr, t.vec, t.icr, t.imr, t.src = VBR, VEC, ICR, IMR, SRC
         t.stride = SRTRAP_STRIDE
@@ -115,6 +117,75 @@ class NativeTimerTest(unittest.TestCase):
         self.assertEqual(uc.reg_read(reg('A7')), STACK)
         # The loop's own counter survived every entry (d0 is the scratch).
         self.assertGreater(uc.reg_read(reg('D1')), 1000)
+
+
+@unittest.skipUnless(
+    native.inline_available(Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN)),
+    'this Unicorn has no inline budget')
+class InlineTimerTest(NativeTimerTest):
+    """The same, counted by the generated code
+    (patches/unicorn-2.1.4-m68k-digikit-inline-budget.patch)."""
+    INLINE = True
+
+    def state(self, uc, nb):
+        t, b = nb.timer, nb.state
+        return (b.blocks, b.left, t.clock, t.next, t.fired, t.missed,
+                t.pending, uc.reg_read(reg('PC')), uc.reg_read(reg('SR')),
+                uc.reg_read(reg('A7')),
+                uc.reg_read(reg('D1')), uc.reg_read(reg('D2')))
+
+    def both(self, steps, period, **kw):
+        out = []
+        for inline in (False, True):
+            self.INLINE = inline
+            uc, nb = self.machine(**kw)
+            nb.timer.period = period
+            pc, seen = CODE, []
+            for n in steps:
+                nb.state.left = n
+                nb.state.blocks = 0
+                uc.emu_start(pc, 0)
+                pc = uc.reg_read(reg('PC'))
+                seen.append(self.state(uc, nb))
+            out.append(seen)
+        self.INLINE = True
+        return out
+
+    def test_block_for_block_as_the_hook(self):
+        hook, inline = self.both([1, 2, 3, 97, 1000, 5, 4096, 1], 100.0)
+        self.assertEqual(hook, inline)
+
+    def test_block_for_block_with_the_trampoline(self):
+        hook, inline = self.both([7, 333, 1000, 1, 2500], 37.5,
+                                 trampoline=True)
+        self.assertEqual(hook, inline)
+
+    def test_block_for_block_while_masked(self):
+        hook, inline = self.both([50, 500, 3], 10.0, sr=0x2700)
+        self.assertEqual(hook, inline)
+
+    def test_a_budget_is_exact(self):
+        uc, nb = self.machine()
+        for n in (1, 2, 1000, 65537):
+            self.run_blocks(uc, nb, n)
+            self.assertEqual((nb.state.blocks, nb.state.left), (n, 0))
+
+    def test_a_write_from_a_hook_ends_the_step(self):
+        # As emu/ssi.py does with `stepper.left = 0`: sync, write, sync.
+        from unicorn import UC_HOOK_CODE
+        uc, nb = self.machine()
+        seen = []
+
+        def on_code(uc_, addr, size, data):
+            nb.sync()
+            seen.append(nb.state.blocks)
+            if nb.state.blocks >= 500:
+                nb.state.left = 0
+                nb.sync()
+        uc.hook_add(UC_HOOK_CODE, on_code, begin=CODE, end=CODE)
+        self.run_blocks(uc, nb, 100_000)
+        self.assertEqual(seen[:3], [1, 2, 3])        # exact mid-run reads
+        self.assertEqual(nb.state.blocks, 500)
 
 
 if __name__ == '__main__':

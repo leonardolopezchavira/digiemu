@@ -892,10 +892,17 @@ class _FastStepper:
         # (native.NativeBudgetTimer; see attach_native_timer). None when the
         # library cannot, or it was not asked for.
         self.timer = None
+        # `_sync`: set when the generated code counts the blocks itself
+        # (native.inline_available): the counters are then exact only after
+        # it, and what Python writes into them is read afresh after it.
+        self._sync = None
         from emu import native
         if timer and native.timer_available(m.uc):
-            self._native = native.NativeBudgetTimer(m.uc)
+            inline = (native.inline_available(m.uc)
+                      and os.environ.get('DIGIEMU_INLINE_BUDGET') != '0')
+            self._native = native.NativeBudgetTimer(m.uc, inline=inline)
             self.timer = self._native.timer
+            self._sync = self._native.sync
         elif native.budget_available(m.uc):
             self._native = native.NativeBudget(m.uc)
         else:
@@ -908,22 +915,30 @@ class _FastStepper:
     # hook) work either way.
     @property
     def left(self):
+        if self._sync:
+            self._sync()
         return self._native.state.left if self._native else self._left
 
     @left.setter
     def left(self, v):
         if self._native:
+            if self._sync:
+                self._sync()
             self._native.state.left = v
         else:
             self._left = v
 
     @property
     def blocks(self):
+        if self._sync:
+            self._sync()
         return self._native.state.blocks if self._native else self._blocks
 
     @blocks.setter
     def blocks(self, v):
         if self._native:
+            if self._sync:
+                self._sync()
             self._native.state.blocks = v
         else:
             self._blocks = v
@@ -936,6 +951,8 @@ class _FastStepper:
         by ending the step at their deadline. (Callers skip `left`, the rest
         of the step.)"""
         t = self.timer
+        if self._sync:
+            self._sync()                   # t.clock and t.next exact
         if t is not None and t.period > 0 and t.next >= 0:
             blocks = min(blocks, max(1, math.ceil(t.next - t.clock)))
         self.blocks = self.blocks + blocks
@@ -945,6 +962,8 @@ class _FastStepper:
         self.left = max(0, self.left - blocks)
         if t is not None:
             t.clock += blocks              # the timer's clock skips them too
+            if self._sync:
+                self._sync()               # counted from the new clock
         return blocks
 
     def _on_block(self, uc, addr, size, data):
