@@ -1,5 +1,8 @@
 """Keep macOS from throttling the window while it plays live audio.
 
+Two parts: begin() opts the process out of App Nap, and
+interactive_thread() keeps a thread on the performance cores under load.
+
 A window behind others, or one whose app is not frontmost, is a candidate
 for App Nap and for a lower scheduling priority: macOS then coalesces its
 timers and gives it less CPU. The emulator only just keeps up with real
@@ -20,6 +23,9 @@ import sys
 # NSActivityOptions (Foundation/NSProcessInfo.h).
 NS_ACTIVITY_USER_INITIATED = 0x00FFFFFF
 NS_ACTIVITY_LATENCY_CRITICAL = 0xFF00000000
+
+# pthread QoS classes (sys/qos.h).
+QOS_CLASS_USER_INTERACTIVE = 0x21
 
 _held = []      # the activity objects: the opt-out lasts while they are held
 
@@ -62,3 +68,31 @@ def begin(reason='Live audio from an emulated instrument'):
         return None
     _held.append(activity)
     return activity
+
+
+def interactive_thread():
+    """Give the calling thread the user-interactive QoS class, so macOS
+    keeps it on the performance cores while other apps load the machine.
+    -> True if it took.
+
+    A thread of a process started from a terminal or a .command file runs at
+    the default class, and under load (an app launching, Chrome opening its
+    renderers) the scheduler moves default work onto the efficiency cores.
+    Measured on an M1 with eight busy processes for ten seconds: the
+    emulator thread fell to 70-90% of real time with 6 audio dropouts at the
+    default class, and held 95-105% with 2 at this one. With nothing else
+    running it makes no difference, because there it already has a
+    performance core to itself. Call it from the thread itself: the emulator
+    thread, and the Tk main thread, which holds the GIL while it draws.
+    Anywhere but macOS, or if the call fails, it changes nothing.
+    """
+    if sys.platform != 'darwin':
+        return False
+    try:
+        libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+        fn = libc.pthread_set_qos_class_self_np
+        fn.restype = ctypes.c_int
+        fn.argtypes = [ctypes.c_uint, ctypes.c_int]
+        return fn(QOS_CLASS_USER_INTERACTIVE, 0) == 0
+    except (OSError, AttributeError):
+        return False
