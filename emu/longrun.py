@@ -478,25 +478,14 @@ def build(snapshot, send=b'', syx=None, isa='scoped',
     spins = {'n': 0}
     ev['idle_spins'] = spins
 
-    def do_halt(uc, a, s, d):
-        before = spins['n'] // idle_yield
-        spins['n'] += 1
-        if tx is not None:
-            tx.deliver()
-        stepper = getattr(m, '_fast_stepper_obj', None) if fast_idle else None
-        skip = stepper.left if stepper is not None else 0
-        if skip > 0:
-            # The rest of the step would be spent spinning here: count those
-            # passes and end the step, so the time is credited exactly once.
-            # (Counting them without ending the step recounted the same
-            # budget on every return to the spin -- a reschedule storm of a
-            # million vector-32s where a few thousand were due.)
-            spins['n'] += stepper.idle_skip(skip)
-        if spins['n'] // idle_yield != before:
-            ev['stand_ins']['idle_yield'] += 1
-            m.raise_vector(32)
-    for spin_addr in db.find_idle_spins(main_img, db.MAIN_LOAD):
-        at(spin_addr, do_halt)
+    do_halt = python_idle(m, ev, spins, idle_yield, fast_idle, tx)
+    spin_addrs = db.find_idle_spins(main_img, db.MAIN_LOAD)
+    native_idle = _native_idle(m, spin_addrs, idle_yield, fast_idle, tx, ev)
+    if native_idle is not None:
+        ev['idle_spins'] = native_idle
+    else:
+        for spin_addr in spin_addrs:
+            at(spin_addr, do_halt)
     # The same reschedule for an idle loop in a patch's own code, which no
     # stock run reaches: a stock run steps exactly as before.
     from emu.idletick import IdleTick
@@ -913,6 +902,10 @@ class _FastStepper:
             self._blocks = 0
             self._left = 0
             m.uc.hook_add(UC_HOOK_BLOCK, self._on_block)
+        # The native idle spins credit fast idle to this budget.
+        idle = getattr(m, '_native_idle', None)
+        if idle is not None:
+            idle.attach(self)
 
     # `left` and `blocks` read and write the native counters when there are
     # some, so callers that end a step early (`stepper.left = 0` from a
@@ -990,6 +983,84 @@ class _FastStepper:
         self.left = max(1, math.ceil(step / self.per_block))
         self.m.uc.emu_start(pc, 0)
         return max(1, int(self.blocks * self.per_block))
+
+
+class _IdleSpins:
+    """ev['idle_spins'] when the spins are counted natively: reads like the
+    Python hook's {'n': count}."""
+
+    def __init__(self, uc, addresses, yield_every, fast_idle, kick, tx):
+        from emu import native
+        self.native = native.NativeIdle(uc, addresses, yield_every, fast_idle,
+                                        kick, tx)
+
+    def __getitem__(self, key):
+        if key != 'n':
+            raise KeyError(key)
+        return self.native.state.spins
+
+    def attach(self, stepper):
+        """Credit fast idle to `stepper`'s native budget (see _FastStepper)."""
+        nat = stepper._native
+        if nat is None:
+            return
+        self.native.attach(nat.state, getattr(nat, 'timer', None))
+
+
+def python_idle(m, ev, spins, idle_yield, fast_idle, tx):
+    """-> the code hook for an idle spin (`bra.s *`): count the pass in
+    spins['n'], give the UART8 transmit a queued completion, with fast idle
+    credit the rest of the step as spun and end it, and kick the scheduler
+    (vector 32) every `idle_yield` spins. _native_idle does the same in C."""
+    def do_halt(uc, a, s, d):
+        before = spins['n'] // idle_yield
+        spins['n'] += 1
+        if tx is not None:
+            tx.deliver()
+        stepper = getattr(m, '_fast_stepper_obj', None) if fast_idle else None
+        skip = stepper.left if stepper is not None else 0
+        if skip > 0:
+            # The rest of the step would be spent spinning here: count those
+            # passes and end the step, so the time is credited exactly once.
+            # (Counting them without ending the step recounted the same
+            # budget on every return to the spin -- a reschedule storm of a
+            # million vector-32s where a few thousand were due.)
+            spins['n'] += stepper.idle_skip(skip)
+        if spins['n'] // idle_yield != before:
+            ev['stand_ins']['idle_yield'] += 1
+            m.raise_vector(32)
+    return do_halt
+
+
+def _native_idle(m, addresses, idle_yield, fast_idle, tx, ev):
+    """Count the idle spins in the patched Unicorn instead of do_halt
+    (patches/unicorn-2.1.4-m68k-digikit-idle.patch): the same counting,
+    fast-idle credit and vector-32 kicks, with Python called only for a kick
+    or a queued UART8 transmit completion. -> the _IdleSpins, or None (the
+    library lacks it, or DIGIEMU_NATIVE_IDLE=0): then do_halt is used."""
+    if os.environ.get('DIGIEMU_NATIVE_IDLE', '1') == '0':
+        return None
+    from emu import native
+    if not native.idle_available(m.uc):
+        return None
+    if getattr(m, '_fast_stepper_obj', None) is not None:
+        return None                    # attached only to a stepper made later
+
+    def kick():
+        ev['stand_ins']['idle_yield'] += 1
+        m.raise_vector(32)
+
+    def deliver():
+        tx.deliver()
+
+    spins = _IdleSpins(m.uc, addresses, idle_yield, fast_idle, kick, deliver)
+    if tx is not None:
+        def mirror(value):
+            spins.native.state.tx_pending = 1 if value else 0
+        tx.on_pending = mirror
+        mirror(tx.pending)
+    m._native_idle = spins
+    return spins
 
 
 def _fast_stepper(m):

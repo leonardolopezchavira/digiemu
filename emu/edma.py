@@ -66,6 +66,20 @@ DLAST, BITER, CSR = 0x18, 0x1C, 0x1E
 class TxChannel:
     """One eDMA channel whose destination is a fixed register, run eagerly."""
 
+    # Called with the new count whenever `pending` changes (the native idle
+    # hook mirrors it: emu/longrun.py, native.NativeIdle).
+    on_pending = None
+
+    @property
+    def pending(self):
+        return self._pending
+
+    @pending.setter
+    def pending(self, value):
+        self._pending = value
+        if self.on_pending is not None:
+            self.on_pending(value)
+
     def __init__(self, m, out, chan=TX_CHAN, vector=TX_VECTOR):
         self.m, self.out = m, out
         self.chan, self.vector = chan, vector

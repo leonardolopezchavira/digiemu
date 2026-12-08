@@ -43,7 +43,9 @@ $patches = @(
   @{ Path = Join-Path $root 'patches\unicorn-2.1.4-m68k-digikit-inline-budget.patch'
      Sha  = '22a23b18dd4878d703bd69f5c252ef35f4bf9a75774f3a9f33394a9171a9e37d' },
   @{ Path = Join-Path $root 'patches\unicorn-2.1.4-m68k-digikit-panel.patch'
-     Sha  = 'cd7c7c3164fe50e956c3bb2ff405931bf9570ad22ae149fc27236e8a625c6f82' }
+     Sha  = 'cd7c7c3164fe50e956c3bb2ff405931bf9570ad22ae149fc27236e8a625c6f82' },
+  @{ Path = Join-Path $root 'patches\unicorn-2.1.4-m68k-digikit-idle.patch'
+     Sha  = '54558f09710cabca0d2e2efed2a02ad171c9cee8bb5cf455b770766d9a9ff592' }
 )
 $python = if ($env:PYTHON) { $env:PYTHON } else { Join-Path $root '.venv\Scripts\python.exe' }
 
