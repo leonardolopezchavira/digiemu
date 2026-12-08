@@ -17,6 +17,9 @@ This makes a USB MIDI port out of what is there:
 - The firmware's RPC entry ([usb] rpc_entry, 0x40080880 on Model:Cycles
   1.13) drops a request unless it came from USB (interface 2 or 4); DIN is
   interface 8 or 0x10. A code hook there relabels DIN as USB.
+- A message too big for the DIN path (Transfer's 32 KB sample blocks)
+  goes in as a short stand-in, and the RPC entry hook points the firmware
+  at the whole message, copied to a scratch page (BIG, SCRATCH).
 - The firmware answers through its USB writer, which hands the driver a
   buffer ([usb] usb_send, 0x400828fe: buffer at sp+4, length at sp+8). A
   code hook there takes the bytes and sends them out of the virtual port.
@@ -48,6 +51,17 @@ HEADER = bytes([0xF0, 0x00, 0x20, 0x3C, 0x10, 0x00])
 DIN_INTERFACES = (8, 0x10)
 USB_INTERFACE = 2
 CHUNK = 512                    # bytes per delivery: 1 KB overflowed a buffer
+# The DIN receive path holds a SysEx of up to about 32 KB (measured on
+# Model:Samples 1.13: 32,793 bytes answered, 32,827 dropped), and Transfer
+# writes samples in 32 KB blocks, 37,481 bytes as SysEx. A file-protocol
+# message longer than BIG goes through DIN as a stand-in -- its first
+# STAND_IN bytes and F7 -- and the RPC entry hook points the firmware at the
+# whole message, copied to SCRATCH: the RPC entry takes the raw SysEx, F0 to
+# F7, at sp+4 with its length at sp+8, and decodes it where it lies.
+BIG = 16 * 1024
+STAND_IN = 256
+SCRATCH = 0x5F000000           # outside DDR and every device; one 1 MB page
+SCRATCH_SIZE = 0x100000
 # DIGIEMU_USB_LOG=1: one line per message each way (sequence, opcode, sizes),
 # to see where a tool's exchange stops.
 LOG = os.environ.get('DIGIEMU_USB_LOG', '') not in ('', '0')
@@ -66,6 +80,19 @@ def config_for(device, sha256):
         if cfg.get('sha256') == sha256:
             return cfg
     return None
+
+
+def _map_scratch(m):
+    """Map SCRATCH, once: through the machine's own page map when it has
+    one (so a snapshot keeps it), else straight on the engine."""
+    ensure = getattr(m, 'ensure', None)
+    if ensure is not None:
+        ensure(SCRATCH)
+        return
+    try:
+        m.uc.mem_map(SCRATCH, SCRATCH_SIZE)
+    except Exception:                                 # noqa: BLE001
+        pass                                          # already mapped
 
 
 def seed_release_header(uc, address, syx):
@@ -103,6 +130,8 @@ class UsbRpc:
         self.delivered = 0
         self.replied = 0
         self.relabelled = 0
+        self._big = collections.deque()          # (stand-in, whole message)
+        self.swapped = 0
 
     # -- the hooks ------------------------------------------------------------
     def install(self, m):
@@ -113,6 +142,7 @@ class UsbRpc:
             if _u32(uc, sp + 12) in DIN_INTERFACES:
                 uc.mem_write(sp + 12, struct.pack('>I', USB_INTERFACE))
                 self.relabelled += 1
+                self._swap(m, sp)
 
         def usb_send(uc, address, size, data):
             sp = uc.reg_read(UC_M68K_REG_A7)
@@ -130,12 +160,44 @@ class UsbRpc:
                     end=self.usb_send)
         return self
 
+    def _swap(self, m, sp):
+        """At the RPC entry: if the message the firmware got is the stand-in
+        for a big one, point its arguments at the whole message instead."""
+        uc = m.uc
+        with self._lock:
+            if not self._big:
+                return
+            n = _u32(uc, sp + 8)
+            if n != STAND_IN + 1:
+                return
+            got = bytes(uc.mem_read(_u32(uc, sp + 4), n))
+            for i, (stand_in, whole) in enumerate(self._big):
+                if stand_in == got:
+                    break
+            else:
+                return                   # a stand-in DIN garbled: no swap
+            for _ in range(i + 1):       # and any older one DIN dropped
+                stand_in, whole = self._big.popleft()
+        _map_scratch(m)
+        uc.mem_write(SCRATCH, whole)
+        uc.mem_write(sp + 4, struct.pack('>II', SCRATCH, len(whole)))
+        self.swapped += 1
+        if LOG:
+            print('[usb] whole message of %d bytes handed over' % len(whole),
+                  flush=True)
+
     # -- what a tool sends ------------------------------------------------------
     def put(self, data):
         if LOG:
             _log('in ', data)
+        data = bytes(data)
         with self._lock:
-            self._pending.append(bytes(data))
+            if (len(data) > BIG and len(data) <= SCRATCH_SIZE
+                    and data.startswith(HEADER) and data.endswith(b'\xf7')):
+                stand_in = data[:STAND_IN] + b'\xf7'
+                self._big.append((stand_in, data))
+                data = stand_in
+            self._pending.append(data)
             self.received += len(data)
 
     def attach(self, m, ips):
