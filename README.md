@@ -196,11 +196,17 @@ may be written inside the app itself.
   Cycles' COLOR is the Samples' SMPL START).
 - **LOAD SAMPLES** (Digitakt and Model:Samples): see below.
 
-The Digitakt and Digitone windows share one plan: Master Volume and
-LEVEL/DATA at the top left, the screen, the eight encoders, and one row of
-keys under them with the parameter pages and PAGE. The Digitone window has
-its own keys (SYN1, SYN2, VOICE, KEYBOARD, T1–T4, MIDI). The Digitone has no
-sample engine, so it has no LOAD SAMPLES.
+The Digitakt window has Master Volume and LEVEL/DATA at the top left, the
+screen, the eight encoders, and one row of keys under them with the
+parameter pages and PAGE.
+
+The Digitone window is laid out like the silver Digitone mk1's panel:
+MAIN VOLUME and LEVEL/DATA down the left, the eight encoders right of the
+screen with the parameter pages under them, FUNC (teal) and the menu keys
+and transport at the left, and T1–T4 in red, yellow, green and magenta
+beside the trig keys. Under each key is its FUNC combination (FUNC +
+RECORD is COPY). **A click on a knob pushes it**; a drag turns it. The
+Digitone has no sample engine, so it has no LOAD SAMPLES.
 
 The Model:Cycles and Model:Samples share a window: VOLUME and LEVEL/DATA at
 the top left, fourteen knobs right of the screen, a row of keys, the

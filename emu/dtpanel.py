@@ -213,6 +213,10 @@ ENCODERS = {
 # (_turn_master_volume).
 MASTER_VOLUME = (90, 195, 36)
 
+# A click on a pushable knob may move this many px and stay a click (a push)
+# rather than a turn (DigitaktPanel.KNOB_PUSH).
+PUSH_SLOP = 3
+
 
 PANEL_W, PANEL_H = 1160, 790      # the drawn control surface
 
@@ -270,6 +274,16 @@ class DigitaktPanel(tk.Tk):
     # placed nor sent to the overflow row.
     UNDRAWN_KEYS = ()
     SAMPLES = True                       # the LOAD SAMPLES button
+    # Where the Master Volume knob sits, (x, y, r), and what is written
+    # under it.
+    MASTER_VOLUME = MASTER_VOLUME
+    MASTER_VOLUME_LABEL = 'Master Volume'
+    # A key drawn in its own colours: label -> (face, edge, text). The rest
+    # are FACE_C, EDGE_C and their tint or KEY_TEXT_C.
+    KEY_FACES = {}
+    # A knob that pushes when clicked (not dragged): knob label -> the key
+    # label the push presses. That key is usually in UNDRAWN_KEYS too.
+    KNOB_PUSH = {}
 
     def __init__(self, snapshot, syx=None, audio=True, save_on_exit=None,
                  app=False):
@@ -312,6 +326,7 @@ class DigitaktPanel(tk.Tk):
         self.enc_codes = {}      # firmware label -> encoder code
         self.items = {}          # code -> (rect, text)
         self.text_fill = {}      # code -> the caption's own colour
+        self.face_of = {}        # code -> (face, edge): KEY_FACES' keys
         self.enc_items = {}      # code -> [ring, mark, angle]
         self._named = False
         self.led_of = {}         # button code -> LED id
@@ -454,16 +469,17 @@ class DigitaktPanel(tk.Tk):
         the knob position as a software gain before the samples reach the
         host device."""
         c = self.canvas
-        mv_x, mv_y, mv_r = MASTER_VOLUME
+        mv_x, mv_y, mv_r = self.MASTER_VOLUME
+        fill, edge, tick = self.KNOB_C
         self._mv_oval = c.create_oval(
             mv_x - mv_r, mv_y - mv_r, mv_x + mv_r, mv_y + mv_r,
-            fill='#171b21', outline='#3c444f', width=2)
+            fill=fill, outline=edge, width=2)
         # Indicator line (stored so it can be redrawn as the knob turns).
         self._mv_mark = c.create_line(
             mv_x, mv_y - mv_r + 6, mv_x, mv_y - 4,
-            fill=TEXT, width=3)
-        c.create_text(mv_x, mv_y + mv_r + 11, text='Master Volume',
-                      fill=DIM, font=('Helvetica', 8))
+            fill=tick, width=3)
+        c.create_text(mv_x, mv_y + mv_r + 11, text=self.MASTER_VOLUME_LABEL,
+                      fill=self.DIM_C, font=('Helvetica', 8))
         # 0.0 (silent) to 1.0 (unity); the knob goes a bit past unity with
         # clipping at the host.
         self._mv_value = 1.0
@@ -867,15 +883,20 @@ class DigitaktPanel(tk.Tk):
                 continue
             x, y, w, h, sub, tint = spec
             tint = self.TINT_C.get(tint, tint)
-            rect = self._rr(x, y, w, h, 7, fill=self.FACE_C, outline=self.EDGE_C)
+            face, edge, own_text = self.KEY_FACES.get(
+                label, (self.FACE_C, self.EDGE_C, None))
+            rect = self._rr(x, y, w, h, 7, fill=face, outline=edge)
+            text = own_text or tint or self.KEY_TEXT_C
             txt = c.create_text(x + w / 2, y + h / 2,
                                 text=self._button_text(label),
-                                fill=tint or self.KEY_TEXT_C,
+                                fill=text,
                                 font=('Helvetica', 10, 'bold'))
             if sub:
                 self._draw_caption(x, y, w, h, sub)
             self.items[code] = (rect, txt)
-            self.text_fill[code] = tint or self.KEY_TEXT_C
+            self.text_fill[code] = text
+            if label in self.KEY_FACES:
+                self.face_of[code] = (face, edge)
             self._bind_button(rect, code)
             self._bind_button(txt, code)
 
@@ -936,6 +957,31 @@ class DigitaktPanel(tk.Tk):
                            lambda e, k=code: self._drag_start(k, e))
                 c.tag_bind(item, '<B1-Motion>',
                            lambda e, k=code: self._drag(k, e))
+
+    def _bind_knob_pushes(self):
+        """KNOB_PUSH: a click on the knob, not a drag, is a push. Shift-click
+        latches it, as on a key."""
+        c = self.canvas
+        for knob, key in self.KNOB_PUSH.items():
+            enc, code = self.enc_codes.get(knob), self.codes.get(key)
+            state = self.enc_items.get(enc)
+            if code is None or not state:
+                continue
+            for item in state[:2]:
+                c.tag_bind(item, '<ButtonPress-1>',
+                           lambda e: setattr(self, '_push_at', (e.x, e.y)),
+                           add='+')
+                c.tag_bind(item, '<ButtonRelease-1>',
+                           lambda e, k=code: self._knob_click(k, e))
+
+    def _knob_click(self, code, event):
+        """The mouse came up on a pushable knob: a push if it hardly moved."""
+        x0, y0 = getattr(self, '_push_at', None) or (event.x, event.y)
+        self._push_at = None
+        if abs(event.x - x0) > PUSH_SLOP or abs(event.y - y0) > PUSH_SLOP:
+            return                            # it was a turn
+        self.press(code, event)
+        self.after(120, lambda: self.release(code))
 
     def _button_text(self, label):
         """-> the text drawn on the key the firmware calls `label`."""
@@ -1034,7 +1080,7 @@ class DigitaktPanel(tk.Tk):
 
     def _paint_master_volume(self):
         """Redraw the knob's indicator line for the current value."""
-        mv_x, mv_y, mv_r = MASTER_VOLUME
+        mv_x, mv_y, mv_r = self.MASTER_VOLUME
         a = master_volume_angle(self._mv_value, self._MV_MAX) - math.pi / 2
         self.canvas.coords(
             self._mv_mark,
@@ -1079,6 +1125,7 @@ class DigitaktPanel(tk.Tk):
             return
         rect, txt = item
         text = self.text_fill.get(code, self.TEXT_C)
+        face_c, edge_c = self.face_of.get(code, (self.FACE_C, self.EDGE_C))
         rgb = self._led_rgb(self.led_of.get(code))
         if code in self.latched:
             self.canvas.itemconfigure(rect, fill=AMBER, outline=AMBER)
@@ -1086,14 +1133,13 @@ class DigitaktPanel(tk.Tk):
             self.canvas.itemconfigure(rect, fill=self.LIT_C,
                                       outline=self.LIT_EDGE_C)
         elif rgb is not None:
-            face = _mix(self.FACE_C, rgb, LED_MIX)
+            face = _mix(face_c, rgb, LED_MIX)
             self.canvas.itemconfigure(rect, fill=_hex(face),
                                       outline=_hex(rgb))
             if _luma(face) > 0.45:
                 text = self.LIT_TEXT_C
         else:
-            self.canvas.itemconfigure(rect, fill=self.FACE_C,
-                                      outline=self.EDGE_C)
+            self.canvas.itemconfigure(rect, fill=face_c, outline=edge_c)
         self.canvas.itemconfigure(txt, fill=text)
 
     def _draw_leds(self):
