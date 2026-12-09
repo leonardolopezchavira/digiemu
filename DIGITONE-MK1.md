@@ -190,6 +190,50 @@ On the reference desktop, OS 1.43:
 | DSP thread | ~80% of a second core |
 | Output, factory pattern | RMS ~1.8k, peak ~6.7k (16-bit), silent at idle |
 
+## The USB MIDI port (Transfer)
+
+On OS 1.44 the Digitone window opens a second pair of virtual MIDI ports
+named **Elektron Digitone**, standing in for the hardware's USB port, as the
+Models' windows do (`emu/usbrpc.py`, [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid)).
+The firmware has Elektron's whole file protocol (`MidiRpcDispatcher`,
+`Midi::handleSysexRpc`, the `MidiRpcData*` and `MidiRpcFs*` requests). The
+`[[usb]]` table in `devices/digitone.toml` gives its two hook points, found
+by matching the Model:Cycles 1.13 routines' code (each pattern matches once
+in the 1.44 image):
+
+| | Model:Cycles 1.13 | Digitone 1.44 |
+|---|---|---|
+| RPC entry (DIN relabelled as USB) | 0x40080880 | 0x400e9d88 |
+| USB writer (the replies) | 0x400828fe | 0x400ee5c8 |
+| Release header copy | 0x40fde7b4 | 0x419eaecc |
+
+MAIN OS 1.44 reads the release header from flash offset 0x80000
+(0x400fbb6c), with its "loaded" flag in the longword before it; the port
+seeds it from the .syx anyway. OS 1.43 has no `[[usb]]` table, so it gets no
+port.
+
+Checked headless, through both hooks and the chunked DIN delivery: the ping
+answers device id 20, 22 opcodes (01-04, 06, 07, 09, 50-5E), name
+"Digitone"; the software version answers 1.44 (build 0107); and the data
+listing (opcode 0x53) lists `/projects` and `/soundbanks`, the 128 project
+slots, sound banks A-H, and bank A's factory sounds. With the window
+running, Elektron Transfer on macOS found the Digitone on the virtual port
+and loaded a sound pack onto it (2026-12-09), so writes go through too.
+Transfer has also backed up a project and a bank of sounds from it, so reads work too.
+
+```sh
+uv run python -m emu.usbrpc --selftest "$HOME/Library/Application Support/digiemu/firmware/dn1-1.44-d4f200d0"
+```
+
+and, with the window running:
+
+```sh
+uv run python -m emu.usbrpc --ping "Elektron Digitone"
+```
+
+The same two patterns also match once each in the Digitakt mk1 1.53 image
+(0x400d484c and 0x400d6e1e), not yet tried or enabled.
+
 ## Known limits
 
 - **Digitone Keys.** Boot argument bit 19 (at 0x402292f0) selects the Keys

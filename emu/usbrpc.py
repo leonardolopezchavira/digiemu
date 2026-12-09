@@ -324,14 +324,19 @@ def _log(what, sysex):
 
 def describe_ping(body):
     """-> 'id 27, "Model Cycles"' from a ping reply's body."""
-    # seq(2) 0(2) 0x81, then the device id (4) and its opcode list (count,
-    # opcodes) and its name.
+    # seq(2) 0(2) 0x81, then the device id and its opcode list (count,
+    # opcodes) and its name. The Models send a 4-byte id; the Digitone 1.44
+    # one byte (14 16 01 02 ...: id 20, 22 opcodes).
     try:
-        ident = struct.unpack('>I', body[5:9])[0]
-        n = body[9]
-        name = body[10 + n:].split(b'\0')[0].decode('latin1')
-        return 'device id %d, %d opcodes, name %r' % (ident, n, name)
-    except (IndexError, struct.error):
+        for width in (4, 1):
+            ident = int.from_bytes(body[5:5 + width], 'big')
+            n = body[5 + width]
+            name = body[6 + width + n:].split(b'\0')[0]
+            if ident <= 0xFFFF and name and all(32 <= c < 127 for c in name):
+                return 'device id %d, %d opcodes, name %r' % (
+                    ident, n, name.decode('latin1'))
+        return body.hex()
+    except IndexError:
         return body.hex()
 
 

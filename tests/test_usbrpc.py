@@ -15,6 +15,8 @@ RPC, SEND = 0x40080880, 0x400828fe
 STACK = 0x40100000
 CYCLES_113 = '44fe586269631a0ca7da25a3383fc6733c314809505fc3cc52f1e0ed9800640c'
 SAMPLES_113 = 'e11859b68deb7e5e3fe86ab32581212093849c4be5d3950add011eac398a2ce8'
+DIGITONE_144 = 'd4f200d04484333d82822db7744e6484d0def8f2db8ddf55ee2b780cc13c9659'
+DIGITONE_143 = 'c5a54cc05b921f2e4bd814834c5365c2a5aa01d7772a9a2961fac1c3095bf9aa'
 
 
 def machine():
@@ -156,6 +158,18 @@ class FramingTest(unittest.TestCase):
         self.assertEqual(usbrpc.decode(usbrpc.encode(data)), data)
         self.assertEqual(usbrpc.encode(b'\x80\x01'), b'\x40\x00\x01')
 
+    def test_ping_replies_are_described(self):
+        head = b'\x00\x01\x00\x00\x81'
+        # The Models: a 4-byte id. The Digitone 1.44: one byte (its real
+        # reply, from the headless self-test).
+        models = head + b'\x00\x00\x00\x1b\x02\x01\x02Model:Cycles\x00'
+        self.assertEqual(usbrpc.describe_ping(models),
+                         "device id 27, 2 opcodes, name 'Model:Cycles'")
+        digitone = head + b'\x14\x16' + bytes([1, 2, 3, 4, 6, 7, 9]) \
+            + bytes(range(0x50, 0x5f)) + b'Digitone\x00'
+        self.assertEqual(usbrpc.describe_ping(digitone),
+                         "device id 20, 22 opcodes, name 'Digitone'")
+
     def test_not_the_protocol(self):
         self.assertIsNone(usbrpc.response(b'\xf0\x7e\x00\x06\x01\xf7'))
 
@@ -186,6 +200,19 @@ class DeviceFileTest(unittest.TestCase):
                           'Elektron Model:Samples'))
         self.assertIsNone(usbrpc.config_for(ms, CYCLES_113))
         self.assertIsNone(usbrpc.config_for(mc, SAMPLES_113))
+
+    def test_the_digitone_1_44_has_a_usb_port(self):
+        here = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices')
+        dn = device.load(os.path.join(here, 'digitone.toml'))
+        cfg = usbrpc.config_for(dn, DIGITONE_144)
+        self.assertEqual((cfg['rpc_entry'], cfg['usb_send'],
+                          cfg['release_header'], cfg['port_name']),
+                         (0x400e9d88, 0x400ee5c8, 0x419eaecc,
+                          'Elektron Digitone'))
+        # Only the firmware the addresses were found on gets the port.
+        self.assertIsNone(usbrpc.config_for(dn, DIGITONE_143))
+        self.assertIsNone(usbrpc.config_for(dn, CYCLES_113))
 
 
 if __name__ == '__main__':
