@@ -50,11 +50,18 @@ upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
 - **Fewer dropouts and more speed.** Native timers, the emulator kept on
   the performance cores, and a real-time emulator thread on the Mac
   (`DIGIEMU_RT_THREAD=0` turns that off) give about 1.5 times real time.
+  The EMAC multiply-accumulate instructions now run as generated code
+  instead of helper calls ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes);
+  `DIGIEMU_EMAC_INLINE=0` turns that off), which took a free-running M1 from
+  1.63x to 3.18x real time on the Model:Cycles and the Digitone from 1.11x
+  to 2.19x.
 - **A one-click installer and launchers on macOS.** See
   [Installing this fork on a Mac](#installing-this-fork-on-a-mac). The
-  launchers, `tools/macos/Open Model Cycles.command` and
-  `Open Model Samples.command`, resume the last session and rebuild first
-  when the +Drive changed (after a Transfer copy, say).
+  launchers, `tools/macos/Open Model Cycles.command`,
+  `Open Model Samples.command` and `Open Digitone.command`, resume the last
+  session and rebuild first when the +Drive changed (after a Transfer copy,
+  say). The Digitone (mk1) is set up from its OS file with
+  `.venv/bin/python -m emu.portable --add Digitone_and_Digitone_Keys_OS1.44.syx`.
 
 **Tested on a Mac only.** All of the above was built and tested on an
 Apple silicon Mac (an M1 MacBook Air) and has not been tried on Windows.

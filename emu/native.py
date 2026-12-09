@@ -133,6 +133,7 @@ _inline_budget = _fn('uc_digikit_inline_budget', ctypes.c_int,
                      [ctypes.c_void_p, ctypes.POINTER(Budget),
                       ctypes.POINTER(Timer)])
 _inline_sync = _fn('uc_digikit_inline_sync', None, [ctypes.c_void_p])
+_inline_thread_safe = _fn('uc_digikit_inline_thread_safe', ctypes.c_int, [])
 _edma_size = _fn('uc_digikit_edma_size', ctypes.c_size_t, [])
 _panel_install = _fn('uc_digikit_panel_install', ctypes.c_int,
                      [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
@@ -179,6 +180,16 @@ def inline_available(uc):
             and timer_available(uc))
 
 
+def inline_thread_safe(uc):
+    """-> True when the inline budget can be switched on from one thread
+    and the engine run on another (the Digitone's DSP render thread):
+    patches/unicorn-2.1.4-m68k-digikit-emac-inline.patch fixes the JIT
+    write-protect state uc_digikit_inline_budget left behind, which made
+    such a run fault."""
+    return (inline_available(uc) and _inline_thread_safe is not None
+            and _inline_thread_safe() == 1)
+
+
 def edma_available(uc):
     return (_edma_install is not None and _handle(uc) is not None
             and _edma_size is not None
@@ -223,11 +234,20 @@ def enable_options(uc, options):
 
 
 class NativeBudget:
-    """A native block budget on one engine. Keep the object alive."""
+    """A native block budget on one engine. Keep the object alive.
 
-    def __init__(self, uc):
+    `inline`: counted by the generated code with no timer and no hook
+    (inline_available); the budget is read afresh at emu_start and exact
+    after it returns."""
+
+    def __init__(self, uc, inline=False):
         self.state = Budget()
         self.hook = ctypes.c_size_t()
+        if inline:
+            err = _inline_budget(_handle(uc), ctypes.byref(self.state), None)
+            if err:
+                raise RuntimeError('uc_digikit_inline_budget failed: %d' % err)
+            return
         err = _add_budget(_handle(uc), ctypes.byref(self.hook),
                           ctypes.byref(self.state))
         if err:
