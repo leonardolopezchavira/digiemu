@@ -148,7 +148,7 @@ KNOB_NAME = {'VOL+DIST': 'VOLUME + DIST', 'VOLUME': 'MAIN VOLUME',
 # as pushing LEVEL/DATA makes a selection on the hardware. The push switch
 # is key code 32, which the device files name PITCH.
 KNOB_PUSH = {'LEVEL/DATA': 'PITCH'}
-PUSH_SLOP = 3                        # px a click may move and stay a click
+PUSH_SLOP = dtpanel.PUSH_SLOP        # px a click may move and stay a click
 
 KNOB_LEGEND = {
     'LEVEL/DATA': (('TRIG', ALT), (' / ', SEP), ('PAN', FUNC)),
@@ -288,6 +288,7 @@ class ModelPanel(DigitaktPanel):
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
     SCREEN_SCALE = SCREEN_SCALE
     UNDRAWN_KEYS = tuple(KNOB_PUSH.values())
+    KNOB_PUSH = KNOB_PUSH
     DEVICE = None                   # the product, from the firmware's hash
     FUNC_LEGEND_C = FUNC_C
 
@@ -375,31 +376,6 @@ class ModelPanel(DigitaktPanel):
         self._draw_knob_leds()
         self._draw_led_probe()
         self._bind_knob_pushes()
-
-    def _bind_knob_pushes(self):
-        """KNOB_PUSH: a click on the knob, not a drag, is a push. Shift-click
-        latches it, as on a key."""
-        c = self.canvas
-        for knob, key in KNOB_PUSH.items():
-            enc, code = self.enc_codes.get(knob), self.codes.get(key)
-            state = self.enc_items.get(enc)
-            if code is None or not state:
-                continue
-            for item in state[:2]:
-                c.tag_bind(item, '<ButtonPress-1>',
-                           lambda e: setattr(self, '_push_at', (e.x, e.y)),
-                           add='+')
-                c.tag_bind(item, '<ButtonRelease-1>',
-                           lambda e, k=code: self._knob_click(k, e))
-
-    def _knob_click(self, code, event):
-        """The mouse came up on a pushable knob: a push if it hardly moved."""
-        x0, y0 = getattr(self, '_push_at', (event.x, event.y))
-        self._push_at = None
-        if abs(event.x - x0) > PUSH_SLOP or abs(event.y - y0) > PUSH_SLOP:
-            return                            # it was a turn
-        self.press(code, event)
-        self.after(120, lambda: self.release(code))
 
     def _draw_page_leds(self, dev):
         """The 1:4 .. 4:4 LEDs over PAGE."""

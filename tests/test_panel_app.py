@@ -1307,23 +1307,38 @@ class PanelLayoutTest(unittest.TestCase):
             (dnpanel.DigitonePanel, device.load(os.path.join(devices, 'digitone.toml'))))
 
     def boxes(self, cls, dev):
+        drawn = {k: v for k, v in cls.BUTTONS.items()
+                 if k not in cls.UNDRAWN_KEYS}
         out = {'button ' + k: (x, y, x + w, y + h)
-               for k, (x, y, w, h, _sub, _tint) in cls.BUTTONS.items()}
-        # A caption is centred under its key at y + h + 11, 8-point text.
-        out.update({'caption ' + k: (x + w / 2 - 3.2 * len(sub), y + h + 5,
-                                     x + w / 2 + 3.2 * len(sub), y + h + 17)
-                    for k, (x, y, w, h, sub, _tint) in cls.BUTTONS.items() if sub})
+               for k, (x, y, w, h, _sub, _tint) in drawn.items()}
+        # A caption is centred under its key at y + h + 11, 8-point text; a
+        # legend (the Digitone's: (text, style) segments) from y + h + 4.
+        for k, (x, y, w, h, sub, _tint) in drawn.items():
+            if sub:
+                text = sub if isinstance(sub, str) else ''.join(
+                    t for t, _style in sub)
+                out['caption ' + k] = (x + w / 2 - 3.2 * len(text), y + h + 5,
+                                       x + w / 2 + 3.2 * len(text), y + h + 17)
         out.update({'encoder ' + k: (x - r, y - r, x + r, y + r)
                     for k, (x, y, r) in cls.ENCODERS.items()})
-        x, y, r = self.dt.MASTER_VOLUME
+        if cls.KNOB_PUSH:
+            # No push switch under the knob: its name (and LEVEL/DATA's
+            # legend) is written there instead.
+            for k, (x, y, r) in cls.ENCODERS.items():
+                out['knob name ' + k] = (x - 3.2 * len(k), y + r + 4,
+                                         x + 3.2 * len(k), y + r + 16)
+            x, y, r = cls.ENCODERS['LEVEL/DATA']
+            out['knob legend LEVEL/DATA'] = (x - 42, y + r + 17, x + 42,
+                                             y + r + 29)
+        x, y, r = cls.MASTER_VOLUME
         out['master volume'] = (x - r, y - r, x + r, y + r + 17)   # + its label
         px, py = cls.BUTTONS['PAGE'][:2]
         for i, _led in enumerate(dev.page_leds):
             cx, cy = px + 13 + i * 22, py - 12
             out['page led %d' % i] = (cx - 5, cy - 5, cx + 5, cy + 5)
         sx, sy = cls.SCREEN_X, cls.SCREEN_Y
-        out['screen'] = (sx, sy, sx + self.gui.W * self.dt.SCALE,
-                         sy + self.gui.H * self.dt.SCALE)
+        out['screen'] = (sx, sy, sx + self.gui.W * cls.SCREEN_SCALE,
+                         sy + self.gui.H * cls.SCREEN_SCALE)
         return out
 
     def test_every_measured_key_has_a_place(self):
@@ -1351,6 +1366,20 @@ class PanelLayoutTest(unittest.TestCase):
                              or ba[3] <= bb[1] or bb[3] <= ba[1])
                     self.assertTrue(apart, '%s: %s overlaps %s'
                                     % (cls.PRODUCT, a, b))
+
+    def test_digitone_knobs_push_when_clicked(self):
+        # The hardware has no push keys under the knobs: a click on a knob
+        # is its push, and the push switches are not drawn.
+        cls = self.dn.DigitonePanel
+        self.assertEqual(sorted(cls.KNOB_PUSH), sorted(cls.ENCODERS))
+        self.assertEqual(set(cls.UNDRAWN_KEYS), set(cls.KNOB_PUSH.values()))
+        self.assertEqual(self.dt.DigitaktPanel.KNOB_PUSH, {})
+
+    def test_digitone_track_keys_and_func_have_their_colours(self):
+        cls = self.dn.DigitonePanel
+        self.assertEqual(sorted(cls.KEY_FACES), ['FUNC', 'T1', 'T2', 'T3', 'T4'])
+        self.assertEqual(len({face for face, _e, _t in cls.KEY_FACES.values()}), 5)
+        self.assertNotEqual(cls.BG_C, self.dt.DigitaktPanel.BG_C)   # silver
 
     def test_it_is_its_own_product_with_no_sample_loader(self):
         cls = self.dn.DigitonePanel
@@ -1637,7 +1666,9 @@ class MasterVolumeTest(unittest.TestCase):
             win = types.SimpleNamespace(
                 canvas=Canvas(), SAMPLES=cls.SAMPLES, _MV_MAX=cls._MV_MAX,
                 _MV_STEP=cls._MV_STEP, _rr=lambda *a, **kw: 0,
-                AUDIO_C=cls.AUDIO_C,
+                AUDIO_C=cls.AUDIO_C, DIM_C=cls.DIM_C, KNOB_C=cls.KNOB_C,
+                MASTER_VOLUME=cls.MASTER_VOLUME,
+                MASTER_VOLUME_LABEL=cls.MASTER_VOLUME_LABEL,
                 emu=types.SimpleNamespace(set_volume=lambda v: gains.append(v)),
                 player=types.SimpleNamespace(gain=1.0))
             for name in ('audio_toggle_mute', 'audio_play', 'audio_clear',
@@ -1648,7 +1679,7 @@ class MasterVolumeTest(unittest.TestCase):
             gains = []
             cls._draw_audio_controls(win)
             texts = [kw.get('text') for kind, kw in win.canvas.drawn if kind == 'text']
-            self.assertIn('Master Volume', texts, cls.PRODUCT)
+            self.assertIn(cls.MASTER_VOLUME_LABEL, texts, cls.PRODUCT)
             self.assertIn('<MouseWheel>', win.canvas.binds[win._mv_oval], cls.PRODUCT)
             self.assertEqual(win._mv_value, 1.0)
             cls._turn_master_volume(win, -2)
