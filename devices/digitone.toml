@@ -350,3 +350,16 @@ fallback_request_hz = 2000
 channels = [3]
 unblocks_frame_sem = false
 post_intro_ips = 4680000
+
+# The USB MIDI port, for Elektron Transfer (emu/usbrpc.py), as on the Models
+# (see model-cycles.toml): the file protocol's RPC entry, which takes
+# requests from USB only, and the USB writer, found on 1.44 by matching the
+# Model:Cycles 1.13 routines' code (each pattern matches once in the image).
+# MAIN OS 1.44 keeps its release header at 0x419eaecc, read from flash
+# offset 0x80000 (0x400fbb6c), with its "loaded" flag the longword before it.
+[[usb]]
+sha256 = "d4f200d04484333d82822db7744e6484d0def8f2db8ddf55ee2b780cc13c9659"
+rpc_entry = 0x400e9d88
+usb_send = 0x400ee5c8
+port_name = "Elektron Digitone"
+release_header = 0x419eaecc

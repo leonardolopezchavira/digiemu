@@ -43,7 +43,11 @@ upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
   hardware's USB port (**Elektron Model:Cycles**, **Elektron
   Model:Samples**). Transfer finds the emulated device and can list, back
   up and load projects, sounds and samples, including folder copies. See
-  [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid).
+  [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid). The
+  Digitone on OS 1.44 opens **Elektron Digitone** the same way, and
+  Transfer has loaded a sound pack onto it and backed up a project and
+  a bank of sounds (see
+  [DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
 - **Low-latency live audio.** The lag from a key or controller to the
   sound drops from about 370 ms to a 40 ms cushion on a Mac (80 ms
   elsewhere). `DIGIEMU_LIVE_MS=30` sets another cushion.
