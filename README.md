@@ -12,70 +12,90 @@ with velocity pads.
 You bring the firmware. digiemu contains none of Elektron's code, and it is
 not affiliated with or endorsed by Elektron.
 
-## This fork: Model:Cycles and Model:Samples improvements
+## This fork: Model:Cycles, Model:Samples and Digitone improvements
 
 This fork of [elekloader/digiemu](https://github.com/elekloader/digiemu)
-adds the following for the two Models. The downloads under Quick start are
-upstream's builds and do not have them, so build from source (below). As
-upstream, you bring the firmware (`model-cycles_OS1.13.syx`,
-`model-samples_OS1.13.syx`).
+adds the following for the Model:Cycles, the Model:Samples and the
+Digitone (mk1). The downloads under Quick start are upstream's builds and
+do not have them, so build from source (below). As upstream, you bring the
+firmware (`model-cycles_OS1.13.syx`, `model-samples_OS1.13.syx`,
+`Digitone_and_Digitone_Keys_OS1.44.syx`).
+
+Where each machine stands:
+
+| | Model:Cycles 1.13 | Model:Samples 1.13 | Digitone mk1 1.44 |
+|---|---|---|---|
+| Panel like the hardware | grey case | white case | silver, brushed-metal plate |
+| FUNCTION-combo legends | yes | yes | yes |
+| Knob push by clicking | LEVEL/DATA | LEVEL/DATA | all nine knobs |
+| Key, page and knob LEDs | yes | yes | key and page LEDs |
+| MIDI controller window (Learn) | yes | yes | yes |
+| BeatStep Pro layout | yes | yes | no |
+| Transfer over USB | list, back up, load, folder copy | list, back up, load samples, folder copy | load sound packs, back up projects and sound banks |
+| Free-running speed on an M1 | 3.18x real time | 2.78x | 2.19x |
+| One-click launcher (macOS) | yes | yes | yes |
 
 - **A panel like the hardware.** The keys, knobs, pads and trig keys sit
-  where they are on the device, in a flat grey case for the Model:Cycles
-  and a white one for the Model:Samples. Each key shows its FUNCTION-combo
-  legend, each knob has its parameter-lock LED, the four page LEDs show
-  64-step patterns, and the key LEDs light as on the hardware. Click the
-  LEVEL/DATA knob (without dragging) to push it.
+  where they are on the device: a flat grey case for the Model:Cycles, a
+  white one for the Model:Samples, and the silver Digitone mk1 panel on a
+  brushed-aluminium plate with coloured FUNC and T1-T4 keys. Each key
+  shows its FUNCTION-combo legend, and the key LEDs light as on the
+  hardware. On the Models each knob has its parameter-lock LED and the four
+  page LEDs show 64-step patterns. Click the LEVEL/DATA knob (on the
+  Digitone, any knob) without dragging to push it.
 - **A MIDI controller as a second front panel.** MIDI > Controller... binds
   a controller's knobs, pads and buttons with Learn, and keeps them in
-  `controller.json` (see Using the panel). Bindings made on one Model carry
-  over to the other.
-- **A ready-made Arturia BeatStep Pro layout.** The **BeatStep Pro layout**
-  button in the controller window binds everything at once, the same on
-  both Models: 16 encoders = the 16 knobs, step buttons = trig keys, bottom
-  pads = TRACK, T1-T6, PAGE, top pads = FUNCTION, PATTERN, DATA push, BACK,
-  MACHINE, PUNCH, GATE, LFO, and STOP/PLAY/RECORD as on the device
-  (SETTINGS, TEMPO and RETRIG stay on screen). Write the matching MIDI
-  Control Center project with
+  `controller.json` (see Using the panel), on all three machines. Bindings
+  made on one Model carry over to the other.
+- **A ready-made Arturia BeatStep Pro layout, for the Models.** The
+  **BeatStep Pro layout** button in the controller window binds everything
+  at once, the same on both Models: 16 encoders = the 16 knobs, step
+  buttons = trig keys, bottom pads = TRACK, T1-T6, PAGE, top pads =
+  FUNCTION, PATTERN, DATA push, BACK, MACHINE, PUNCH, GATE, LFO, and
+  STOP/PLAY/RECORD as on the device (SETTINGS, TEMPO and RETRIG stay on
+  screen). Write the matching MIDI Control Center project with
   `uv run python -m emu.beatsteppro --preset "digiemu Models.beatsteppro"`,
-  send it to the BeatStep Pro, and press CNTRL.
-- **Elektron Transfer over USB.** Each Model opens a MIDI port named like the
-  hardware's USB port (**Elektron Model:Cycles**, **Elektron
-  Model:Samples**). Transfer finds the emulated device and can list, back
-  up and load projects, sounds and samples, including folder copies. See
-  [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid). The
-  Digitone on OS 1.44 opens **Elektron Digitone** the same way, and
-  Transfer has loaded a sound pack onto it and backed up a project and
-  a bank of sounds (see
-  [DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
+  send it to the BeatStep Pro, and press CNTRL. There is no BeatStep Pro
+  layout for the Digitone; bind a controller to it with Learn.
+- **Elektron Transfer over USB.** Each machine opens a MIDI port named like
+  the hardware's USB port (**Elektron Model:Cycles**, **Elektron
+  Model:Samples**, **Elektron Digitone**), and Transfer finds the emulated
+  device on it. On the Models it lists, backs up and loads projects, sounds
+  and samples, including folder copies
+  ([MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid)). On
+  the Digitone (OS 1.44 only) it has loaded a sound pack and backed up a
+  project and a bank of sounds
+  ([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
 - **Low-latency live audio.** The lag from a key or controller to the
   sound drops from about 370 ms to a 40 ms cushion on a Mac (80 ms
   elsewhere). `DIGIEMU_LIVE_MS=30` sets another cushion.
-- **Fewer dropouts and more speed.** Native timers, the emulator kept on
-  the performance cores, and a real-time emulator thread on the Mac
-  (`DIGIEMU_RT_THREAD=0` turns that off) give about 1.5 times real time.
-  The EMAC multiply-accumulate instructions now run as generated code
-  instead of helper calls ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes);
-  `DIGIEMU_EMAC_INLINE=0` turns that off), which took a free-running M1 from
-  1.63x to 3.18x real time on the Model:Cycles and the Digitone from 1.11x
-  to 2.19x.
+- **Fewer dropouts and more speed.** Native timers and idle loop, the
+  emulator kept on the performance cores, and a real-time emulator thread
+  on the Mac (`DIGIEMU_RT_THREAD=0` turns that off). The EMAC
+  multiply-accumulate instructions run as generated code instead of helper
+  calls ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes);
+  `DIGIEMU_EMAC_INLINE=0` turns that off), and on the Digitone the DSP
+  skips a jump routine on its hot path (`DIGIEMU_DSP_TRAMPOLINE=0` turns
+  that off). Free-running on an M1: Model:Cycles 1.63x to 3.18x real time,
+  Model:Samples 1.55x to 2.78x, Digitone 1.11x to 2.19x. Screens and audio
+  are the same with the speed-ups on and off.
 - **A one-click installer and launchers on macOS.** See
   [Installing this fork on a Mac](#installing-this-fork-on-a-mac). The
   launchers, `tools/macos/Open Model Cycles.command`,
   `Open Model Samples.command` and `Open Digitone.command`, resume the last
   session and rebuild first when the +Drive changed (after a Transfer copy,
-  say). The Digitone (mk1) is set up from its OS file with
-  `.venv/bin/python -m emu.portable --add Digitone_and_Digitone_Keys_OS1.44.syx`.
+  say).
 
 **Tested on a Mac only.** All of the above was built and tested on an
 Apple silicon Mac (an M1 MacBook Air) and has not been tried on Windows.
 From the code, this is what should carry over:
 
-- **Expected to work on Windows:** the panel (layout, cases, legends, LEDs,
-  DATA push), the MIDI controller window and the BeatStep Pro layout, the
-  quicker handling of controller input, and the two emulator speed-ups
-  (native timers and the inline block budget, both in the patched Unicorn
-  that `tools\install-patched-unicorn.ps1` builds).
+- **Expected to work on Windows:** the panels (layout, cases, legends,
+  LEDs, knob push), the MIDI controller window and the BeatStep Pro layout,
+  the quicker handling of controller input, and the emulator speed-ups
+  (native timers and idle loop, the inline block budget and inline EMAC,
+  all in the patched Unicorn that `tools\install-patched-unicorn.ps1`
+  builds).
 - **Mac only for now:** the 40 ms audio cushion (Windows plays through
   another sound backend and keeps 80 ms), keeping the emulator on the
   performance cores and the real-time emulator thread (both macOS calls),
@@ -87,8 +107,9 @@ From the code, this is what should carry over:
 
 For a Mac with Apple silicon (M1 or later). You need an internet
 connection, about 3 GB of free space, and the firmware from Elektron's
-website: `model-cycles_OS1.13.syx` and/or `model-samples_OS1.13.syx` (from
-the Model:Cycles and Model:Samples support pages, inside the OS download).
+website: `model-cycles_OS1.13.syx`, `model-samples_OS1.13.syx` and/or
+`Digitone_and_Digitone_Keys_OS1.44.syx` (from the Model:Cycles,
+Model:Samples and Digitone support pages, inside the OS download).
 
 1. On this page, click **Code > Download ZIP**. Open the ZIP in Downloads
    and move the `digiemu-main` folder somewhere to keep it, such as
@@ -105,18 +126,19 @@ the Model:Cycles and Model:Samples support pages, inside the OS download).
 4. The installer then sets everything up by itself: uv and Python 3.12, the
    project's packages, cmake, and the emulator's patched Unicorn engine
    (built on your Mac; a few minutes). When it asks, pick your `.syx`
-   files (Command-click to pick both). Each takes under a minute to set
-   up, and the installer then opens the `tools/macos` folder.
-5. Double-click **Open Model Cycles.command** or **Open Model
-   Samples.command** to play. Closing the window saves the session.
+   files (Command-click to pick several). Each takes about a minute to
+   set up, and the installer then opens the `tools/macos` folder.
+5. Double-click **Open Model Cycles.command**, **Open Model
+   Samples.command** or **Open Digitone.command** to play. Closing the
+   window saves the session.
 
 The installer can be run again at any time: what is already done is
-skipped, so running it again is also how to add the other Model's firmware
-later. Your +Drives and sessions are kept in `portable/firmware` inside the
+skipped, so running it again is also how to add another machine's
+firmware later. Your +Drives and sessions are kept in `portable/firmware` inside the
 folder: copy that folder to keep them safe, or back up with Transfer.
 
-To play from a BeatStep Pro, press **BeatStep Pro layout** in the window's
-MIDI > Controller..., and load the matching project onto the BeatStep with
+To play a Model from a BeatStep Pro, press **BeatStep Pro layout** in the
+window's MIDI > Controller..., and load the matching project onto the BeatStep with
 Arturia's MIDI Control Center (see the BeatStep Pro bullet above). Any
 other controller can be bound with Learn in the same window.
 
@@ -170,7 +192,8 @@ may be written inside the app itself.
 - **Keys:** click to press. **Shift-click latches** a key, for combinations
   such as FUNC + a trig; Esc (or *clear latched*) releases them.
 - **Encoders:** mouse wheel or drag. Click the letter under a knob (or, on
-  the Models, the LEVEL/DATA knob itself) to push it.
+  the Models, the LEVEL/DATA knob itself, and on the Digitone any knob) to
+  push it.
 - **Master Volume** (Digitakt and Digitone, top left): mouse wheel or drag.
   A software gain on the live output and on PLAY's replay, from silent up to
   1.5× (which can clip). The real knob is analog, so the firmware never sees
@@ -204,8 +227,8 @@ The Digitakt window has Master Volume and LEVEL/DATA at the top left, the
 screen, the eight encoders, and one row of keys under them with the
 parameter pages and PAGE.
 
-The Digitone window is laid out like the silver Digitone mk1's panel:
-MAIN VOLUME and LEVEL/DATA down the left, the eight encoders right of the
+The Digitone window is laid out like the silver Digitone mk1's panel, on
+a brushed-aluminium plate with a screw in each corner: MAIN VOLUME and LEVEL/DATA down the left, the eight encoders right of the
 screen with the parameter pages under them, FUNC (teal) and the menu keys
 and transport at the left, and T1–T4 in red, yellow, green and magenta
 beside the trig keys. Under each key is its FUNC combination (FUNC +
@@ -333,8 +356,8 @@ given PC. [MODELS.md](MODELS.md) covers what the Models add.
 - The Digitone runs as a plain Digitone: the Digitone Keys' keyboard, wheels
   and extra keys are not there.
 - Some interrupt-controller behaviour is approximated rather than modelled.
-- The macOS app passes its self-test, but playing a firmware in it has not
-  been tested yet. There is no build for Intel Macs.
+- The macOS app has been built and played (Model:Cycles and Model:Samples)
+  on an M1 in this fork, but not signed. There is no build for Intel Macs.
 
 [docs/STATUS.md](docs/STATUS.md) has the details and the list of open work.
 

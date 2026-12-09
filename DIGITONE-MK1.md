@@ -190,6 +190,37 @@ On the reference desktop, OS 1.43:
 | DSP thread | ~80% of a second core |
 | Output, factory pattern | RMS ~1.8k, peak ~6.7k (16-bit), silent at idle |
 
+## The window
+
+`emu/dnpanel.py` lays the window out like the silver Digitone mk1's panel,
+on a brushed-aluminium plate drawn as one image with a screw in each
+corner: MAIN VOLUME and LEVEL/DATA down the left, the eight encoders right
+of the screen with the parameter pages under them, FUNC (teal), the menu
+keys (SONG, GLOBAL, VOICE, TEMPO) and transport at the left, and T1-T4 in
+red, yellow, green and magenta beside the trig keys. Each key shows its
+FUNC combination under it. A click on any of the nine knobs pushes it; a
+drag turns it. MIDI > Controller... binds a MIDI controller with Learn, as
+on the Models; there is no ready-made BeatStep Pro layout for the
+Digitone.
+
+## Speed on an Apple silicon Mac
+
+On an M1 MacBook Air with OS 1.44, the DSP render thread was the
+bottleneck. Two changes took the free-running speed from about 1.0x to
+2.19x real time, with byte-identical renders:
+
+- **The DSP's jump routine.** Vector 96's trampoline (0x47fffff0) sits on
+  the render's hot data page, so every pass through it flushed generated
+  code. `emu/dsplink.py` skips it (`DIGIEMU_DSP_TRAMPOLINE=0` turns that
+  off): live dropouts went from 13 to 0 or 1 in 90 seconds.
+- **Inline EMAC** in the patched Unicorn
+  ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes);
+  `DIGIEMU_EMAC_INLINE=0` turns it off), and an inline block budget on the
+  DSP thread too: 1.11x to 2.19x.
+
+Play it with `tools/macos/Open Digitone.command`; `tools/dncapbench.py`
+measures the speed headless.
+
 ## The USB MIDI port (Transfer)
 
 On OS 1.44 the Digitone window opens a second pair of virtual MIDI ports
@@ -217,9 +248,9 @@ answers device id 20, 22 opcodes (01-04, 06, 07, 09, 50-5E), name
 "Digitone"; the software version answers 1.44 (build 0107); and the data
 listing (opcode 0x53) lists `/projects` and `/soundbanks`, the 128 project
 slots, sound banks A-H, and bank A's factory sounds. With the window
-running, Elektron Transfer on macOS found the Digitone on the virtual port
-and loaded a sound pack onto it (2026-12-09), so writes go through too.
-Transfer has also backed up a project and a bank of sounds from it, so reads work too.
+running, Elektron Transfer on macOS found the Digitone on the virtual port,
+loaded a sound pack onto it, and backed up a project and a bank of sounds
+from it (2026-12-09), so both writes and reads go through.
 
 ```sh
 uv run python -m emu.usbrpc --selftest "$HOME/Library/Application Support/digiemu/firmware/dn1-1.44-d4f200d0"

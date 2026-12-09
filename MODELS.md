@@ -193,6 +193,17 @@ which is the only interface it accepts requests from, and a hook on the USB
 writer (0x400828fe) sends the firmware's replies back out of the port. The
 same two hooks restored 39 projects and 633 sounds from Transfer backups.
 
+The Model:Samples 1.13 window does the same as **Elektron Model:Samples**
+(`[[usb]]` in `devices/model-samples.toml`: RPC entry 0x4007f8e0, USB
+writer 0x4008194a, release header 0x40dadf00, found by aligning its code
+with the Cycles'). A message bigger than the DIN path holds (Transfer
+writes samples in 32 KB blocks) goes in as a 256-byte stand-in, and the
+RPC entry hook points the firmware at the whole message, copied to a
+scratch page. Elektron Transfer on macOS finds both Models, lists them,
+backs up and loads projects, sounds and samples, and copies folders. The
+Digitone has the same port on OS 1.44
+([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
+
 Check the path without any MIDI ports, on a firmware folder:
 
 ```sh
@@ -205,6 +216,7 @@ and, with the window running, through the virtual port as a tool would:
 uv run python -m emu.usbrpc --ping "Model:Cycles"
 ```
 
-Still open: whether Transfer accepts a port that is not a USB device, and
-whether Elektroid on Linux lists virtual ALSA ports. `DIGIEMU_USB=0` leaves
+Transfer accepts the virtual port on macOS. Still open: whether Elektroid
+on Linux lists virtual ALSA ports. `DIGIEMU_USB_LOG=1` prints one line per
+message each way. `DIGIEMU_USB=0` leaves
 the port closed.
