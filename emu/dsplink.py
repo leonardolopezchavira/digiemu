@@ -75,15 +75,17 @@ poster. Faked, the boot task re-uploads the DSP thousands of times a second.
 """
 import collections
 import ctypes
+import os
 import struct
 import threading
 import zlib
 from time import perf_counter as _clock
 
 from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_PROT_ALL
-from unicorn.m68k_const import (UC_M68K_REG_A7, UC_M68K_REG_PC,
+from unicorn.m68k_const import (UC_M68K_REG_A0, UC_M68K_REG_A7, UC_M68K_REG_PC,
                                 UC_M68K_REG_SR)
 
+from emu import macactivity
 from emu.pit import PENDING_STEP, interrupt_level
 
 WINDOW = 0x10000000             # the shared RAM, main CPU side (FlexBus)
@@ -332,8 +334,18 @@ class DspCpu(_MainSide):
                       begin=PG2_SET, end=PG2_SET)
         d.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_pg2,
                       begin=PG2_CLR, end=PG2_CLR)
-        self._budget = (native.NativeBudget(d.uc)
-                        if native.budget_available(d.uc) else None)
+        if (native.inline_thread_safe(d.uc)
+                and os.environ.get('DIGIEMU_DSP_INLINE', '1') != '0'):
+            # Counted by the generated code, no call per block (only on a
+            # library that may then run the engine on the render thread:
+            # native.inline_thread_safe). A render
+            # writes the budget before emu_start, which reads it afresh,
+            # and reads it after, when it is exact.
+            self._budget = native.NativeBudget(d.uc, inline=True)
+        elif native.budget_available(d.uc):
+            self._budget = native.NativeBudget(d.uc)
+        else:
+            self._budget = None
         return d
 
     def _on_stub(self, uc, access, address, size, value, data):
@@ -423,6 +435,21 @@ class DspCpu(_MainSide):
         self.irqs = 0
         self.prestarted = False
 
+    _skip_trampoline = os.environ.get('DIGIEMU_DSP_TRAMPOLINE', '1') != '0'
+
+    def _trampoline(self, d, pc):
+        try:
+            code = bytes(d.uc.mem_read(pc, 12))
+        except Exception:
+            return pc
+        op, imm, jmp, target = struct.unpack('>HIHI', code)
+        if op & 0xF1FF != 0x207C or jmp != 0x4EF9:
+            return pc
+        d.uc.reg_write(UC_M68K_REG_A0 + ((op >> 9) & 7), imm)
+        d.uc.reg_write(UC_M68K_REG_PC, target)
+        self.fired['trampoline_skipped'] += 1
+        return target
+
     def _run(self, instructions):
         """Run the DSP for up to `instructions`, stopping at its idle loop."""
         uc = self.dsp.uc
@@ -486,6 +513,8 @@ class DspCpu(_MainSide):
                         self.irqs = 0
                 if d.raise_vector(DSP_VECTOR, level=DSP_LEVEL):
                     self.pc = d.uc.reg_read(UC_M68K_REG_PC)
+                    if self.booted and self._skip_trampoline:
+                        self.pc = self._trampoline(d, self.pc)
                     self.idle = False
                     self.fired['dsp_irq'] += 1
                     if self.booted:
@@ -533,6 +562,8 @@ class DspCpu(_MainSide):
         return True
 
     def _worker(self):
+        if os.environ.get('DIGIEMU_DSP_QOS', '1') != '0':
+            macactivity.interactive_thread()
         while True:
             with self._job:
                 while not (self._busy or self._closing):

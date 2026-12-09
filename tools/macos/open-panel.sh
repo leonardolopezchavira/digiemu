@@ -5,7 +5,8 @@
 # +Drive changed (worker exit codes 3, 7 and 8).
 #
 # Usage: open-panel.sh PREFIX   (mc- for the Model:Cycles, ms- for the
-# Model:Samples; the first portable/firmware/PREFIX* folder is opened)
+# Model:Samples, dn1- for the Digitone; the first portable/firmware/PREFIX*
+# folder is opened)
 R="${0:A:h:h:h}"
 PY="$R/.venv/bin/python"
 cd "$R" || exit 1
