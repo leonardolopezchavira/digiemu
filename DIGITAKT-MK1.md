@@ -751,91 +751,134 @@ on the Digitakt II's SHARC, which nothing there emulates.
 
 ## The USB MIDI port (Transfer)
 
-On OS 1.53 the Digitakt window opens a second pair of virtual MIDI ports
-named **Elektron Digitakt**, standing in for the hardware's USB port, as the
-Digitone's and the Models' windows do (`emu/usbrpc.py`,
-[DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)). The
-`[[usb]]` table in `devices/digitakt.toml` gives the hook points, found by
-matching the Model:Cycles 1.13 and Digitone 1.44 routines' code (the first
-32 bytes of each match once in the 1.53 image, byte for byte):
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+On OS 1.53, the Digitakt window opens a second pair of virtual MIDI ports.
+The name of these ports is **Elektron Digitakt**. They are a replacement for
+the USB port of the hardware, as on the Digitone and the Models
+(`emu/usbrpc.py`,
+[DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
+
+The `[[usb]]` table in `devices/digitakt.toml` gives the hook points. We
+found them when we compared the code with the routines of the Model:Cycles
+1.13 and the Digitone 1.44. The first 32 bytes of each routine occur one
+time in the 1.53 image, byte for byte:
 
 | | Digitone 1.44 | Digitakt 1.53 |
 |---|---|---|
-| RPC entry (DIN relabelled as USB) | 0x400e9d88 | 0x400d484c |
-| USB writer (the replies) | 0x400ee5c8 | 0x400d6e1e |
-| Release header copy | 0x419eaecc | 0x421ed5a8 |
+| RPC entry (changes DIN to USB) | 0x400e9d88 | 0x400d484c |
+| USB writer (sends the replies) | 0x400ee5c8 | 0x400d6e1e |
+| Copy of the release header | 0x419eaecc | 0x421ed5a8 |
 
-MAIN OS 1.53 reads the release header from flash offset 0x80000 at
-0x400e8954 (the Digitone's 0x400fbb6c, same code), with its "loaded" flag
-in the longword before it (0x421ed5a4); the port seeds it from the .syx.
+MAIN OS 1.53 reads the release header from flash offset 0x80000, at
+0x400e8954. This is the same code as 0x400fbb6c on the Digitone. The
+"loaded" flag is in the longword before the header (0x421ed5a4). The port
+writes the header from the .syx file.
 
-Checked headless on a copy of a fresh +Drive (2026-12-14): the ping answers
-device id 12, 44 opcodes (the Digitone's 22 plus the sample file system's,
-0x10-0x46), name "Digitakt"; the software version answers 1.53 (build
-0104); the data listing (0x53) gives `/projects` and `/soundbanks`, the 128
-project slots, sound banks A-H and bank A's factory sounds; the sample file
-system lists `/factory` and `/incoming`. A 64 KB file written in two 32 KB
-blocks (37,476-byte SysEx each, the big-message path through the scratch
-page at 0x5F000000, which nothing maps on this board) was listed, read back
-byte for byte and deleted.
+We did these tests without a window, on a copy of a new +Drive
+(2026-12-14):
+
+- The ping gives device id 12, 44 opcodes and the name "Digitakt". The
+  opcodes are the 22 opcodes of the Digitone, plus the opcodes of the
+  sample file system (0x10-0x46).
+- The software version is 1.53 (build 0104).
+- The data list (0x53) shows `/projects` and `/soundbanks`, the 128 project
+  slots, the sound banks A to H, and the factory sounds of bank A.
+- The sample file system shows `/factory` and `/incoming`.
+- We wrote a 64 KB file in two blocks of 32 KB. Each block was a SysEx
+  message of 37,476 bytes. These messages use the path for large messages,
+  through the scratch page at 0x5F000000. Nothing else uses that address on
+  this board. We listed the file, read it back byte for byte and deleted it.
+
+To examine the port without a window, use this command:
 
 ```sh
 uv run python -m emu.usbrpc --selftest portable/firmware/dt1-1.53-9bdd44bb
 ```
 
 Transfer on macOS found the Digitakt on the virtual port and loaded samples
-onto it (2026-12-14), once the first-boot fix below was in.
+(2026-12-14). This occurred after we added the repair for the first boot
+(refer to the section below).
 
 ## The window (this fork)
 
-`emu/dt1panel.py` (`DigitaktMk1Panel`, which `python -m emu.dtpanel` and the
-portable app open) lays the controls out from a picture of the black
-Digitakt mk1's panel, on DigitaktPanel's machinery: Master Volume and
-LEVEL/DATA down the left, the eight encoders right of the screen with TRIG,
-SRC, FLTR, AMP and LFO under them, YES/NO, the arrows and PAGE with the
-1:4-4:4 LEDs, FUNC (orange), TRK, PTN and BANK down the left, the four menu
-keys and the transport, and the sixteen trigs in two rows with the track
-names under them. The FUNC legends are the panel's, in orange. TRK's LED
-(id 38) is drawn as the small LED under its legend rather than as a backlit
-key. Lit OLED pixels are yellow-green (`SCREEN_ON`, 228/243/100, from the
-picture's screen).
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
 
-A click on a knob, without dragging, presses its push switch. A..H are
-codes 40-47. **The LEVEL/DATA push is code 48, on a seventh panel channel
-(channel 6, bit 0)**: the 48-entry control table stops at 47, and code 0,
-which looked like the free slot, does nothing anywhere (main page,
-SETTINGS, the browser, with FUNC held). Pressed in the SETTINGS list,
-code 48 opens the highlighted item as YES does. Measured 2026-12-14 by
-driving every channel and bit from a resumed session; `[panel]` now
-reports 7 channels, and the bootstrap reaches MAIN OS exactly as with 6.
+`python -m emu.dtpanel` and the portable app open `emu/dt1panel.py`
+(`DigitaktMk1Panel`). This window uses the parts of `DigitaktPanel`. We made
+the layout from a photo of the black panel of the Digitakt mk1. The window
+has these controls:
+
+- Master Volume and LEVEL/DATA on the left side
+- The eight encoders to the right of the screen, with TRIG, SRC, FLTR, AMP
+  and LFO below them
+- YES, NO, the arrow keys, and PAGE with the 1:4 to 4:4 LEDs
+- FUNC (orange), TRK, PTN and BANK on the left side
+- The four menu keys and the transport keys
+- The sixteen trig keys in two rows, with the track names below them
+
+The FUNC legends are the same as on the panel, in orange. The LED of TRK
+(id 38) is a small LED below its legend. The key does not have a backlight.
+The lit pixels of the OLED screen are yellow-green (`SCREEN_ON`,
+228/243/100). We took this colour from the screen in the photo.
+
+To push a knob, click it and do not move the mouse. The knobs A to H use
+the codes 40 to 47.
+
+**The LEVEL/DATA push is code 48, on a seventh panel channel (channel 6,
+bit 0).** The control table has 48 entries and stops at 47. Code 0 seemed to
+be a free position, but it has no function. We tried code 0 on the main
+page, in SETTINGS, in the browser, and with FUNC pushed. In the SETTINGS
+list, code 48 opens the selected item, as YES does.
+
+We measured this on 2026-12-14. We sent each channel and bit to the
+firmware from a saved session. `[panel]` now shows 7 channels. The
+bootstrap gets to MAIN OS, as with 6 channels.
 
 ## The first boot's heap overrun
 
-**The factory install corrupts the heap, and a snapshot of it froze the
-firmware later.** On a blank +Drive, the first boot's FACTORY SOUNDS ->
-+DRIVE step asks for a 256 KB buffer (0x400e5716) and unpacks 512 KB of
-factory sounds into it (0x400ea964), which wipes the free-list header of the
-heap block after it (caught with a write watch on a fresh first boot). The
-hardware is power-cycled long before that matters. digiemu used to stamp
-`gui.snap` straight after the install, so every session started with the
-damaged free list. The first big round of frees, such as closing the files
-Transfer wrote, linked live memory into the free list: the allocator's
-bookkeeping overwrote the first entries of the 16-entry trig-LED list, and
-the next LED update raised `std::out_of_range` (`bitset::set`), so the
-firmware sat in its abort loop while the USB side kept answering. Closing
-the window then saved that frozen state.
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
 
-First-time setup now boots the finished card once more and stamps
-`gui.snap` from that second boot (`emu/bootstrap.py`,
-`reboot_after_first_boot`; `DIGIEMU_FIRST_BOOT_REBOOT=0` turns it off). The
-second boot finds an initialised +Drive, skips the install, and its heap is
-clean: three 0.8 MB Transfer-style uploads in 32 KB blocks left the LED
-list intact. It costs one more cold boot, intro and settle, about 9 s on an
-M1, once per card. A `--rebuild` of a card that is already set up boots
-once, as before, and also gives a clean heap, which is how an existing
-install is repaired. The second boot runs on the other products too (it
-costs 9 s on the Digitone and Model:Samples and 28 s on the Model:Cycles),
-though the overrun was only proven on the Digitakt.
+**The factory install damages the heap. A snapshot of the damaged heap
+caused the firmware to stop at a later time.**
+
+On an empty +Drive, the first boot does the FACTORY SOUNDS to +DRIVE step.
+This step gets a 256 KB buffer (0x400e5716). Then it unpacks 512 KB of
+factory sounds into the buffer (0x400ea964). This removes the free-list
+header of the next heap block. We found this with a write watch on a new
+first boot.
+
+On the hardware, a power cycle occurs before this damage has an effect.
+Before this repair, digiemu saved `gui.snap` immediately after the install.
+Thus each session started with the damaged free list.
+
+The damage had an effect at the first large set of frees, for example when
+the firmware closed the files from Transfer:
+
+1. The allocator added memory that was in use to the free list.
+2. The allocator data wrote over the first entries of the trig LED list
+   (16 entries).
+3. The next LED update caused `std::out_of_range` (`bitset::set`).
+4. The firmware stayed in its abort loop. The USB port continued to reply.
+5. When you closed the window, the window saved the stopped state.
+
+Now, the first setup starts the completed +Drive one more time. It saves
+`gui.snap` from this second start (`emu/bootstrap.py`,
+`reboot_after_first_boot`). To stop this, set
+`DIGIEMU_FIRST_BOOT_REBOOT=0`.
+
+The second start finds a +Drive that is ready. It does not do the install,
+and its heap is clean. We sent three uploads of 0.8 MB in blocks of 32 KB,
+as Transfer does. The LED list did not change.
+
+The second start adds one cold boot, intro and settle to the setup of each
++Drive. On an M1, this is approximately 9 s. To repair an existing
+installation, use `--rebuild`. A rebuild of a +Drive that is ready starts
+the machine one time, and it also gives a clean heap.
+
+The second start also occurs on the other machines. It adds 9 s on the
+Digitone and the Model:Samples, and 28 s on the Model:Cycles. We found the
+overrun only on the Digitakt.
 
 ## Known limits
 

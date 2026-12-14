@@ -1,283 +1,361 @@
 # digiemu, with hardware-like Elektron windows and Transfer (a fork)
 
-This is a fork of [elekloader/digiemu](https://github.com/elekloader/digiemu),
-which runs the Elektron Digitakt (mk1), Digitone (mk1), Model:Cycles and
-Model:Samples' own firmware in an emulator with a clickable front panel.
-This README covers only what this fork adds on top of it. Upstream's own
-README, the general guide to digiemu (its Windows and macOS apps, the
-panel, loading samples, the command line, building and testing), is kept in
-[docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md).
+<!-- Written in ASD-STE100 (Simplified Technical English). -->
 
-You bring the firmware: `model-cycles_OS1.13.syx`,
-`model-samples_OS1.13.syx`, `Digitone_and_Digitone_Keys_OS1.44.syx` and/or
-`Digitakt_OS1.53.syx`, from Elektron's support pages. Nothing here contains
-Elektron's code, and none of it is affiliated with or endorsed by Elektron.
+This repository is a fork of
+[elekloader/digiemu](https://github.com/elekloader/digiemu). digiemu is an
+emulator. It runs the firmware of the Elektron Digitakt (mk1), Digitone
+(mk1), Model:Cycles and Model:Samples, and it shows a front panel that you
+can click.
 
-**Tested on a Mac only.** Everything below was built and tested on an
-Apple silicon Mac (an M1 MacBook Air). See [Windows](#windows) for what
-should carry over.
+This README gives only the changes that this fork adds to digiemu. For the
+general guide to digiemu, refer to the upstream README in
+[docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md). That
+guide gives the Windows and macOS apps, the panel, the samples, the command
+line, the build procedure and the tests.
 
-## Where each machine stands
+You must supply the firmware. Get these files from the Elektron support
+pages:
+
+- `model-cycles_OS1.13.syx`
+- `model-samples_OS1.13.syx`
+- `Digitone_and_Digitone_Keys_OS1.44.syx`
+- `Digitakt_OS1.53.syx`
+
+This repository does not contain Elektron code. Elektron does not approve or
+support this project.
+
+**NOTE:** We did all of the work and all of the tests on an Apple silicon
+Mac (an M1 MacBook Air). We did not do tests on Windows. For the parts that
+can work on Windows, refer to [Windows](#windows).
+
+## Status of each machine
 
 | | Model:Cycles 1.13 | Model:Samples 1.13 | Digitone mk1 1.44 | Digitakt mk1 1.53 |
 |---|---|---|---|---|
-| Window like the hardware | flat grey case | white case | silver, brushed-metal plate | flat black, yellow-green screen |
-| FUNCTION-combo legends | yes | yes | yes | yes |
-| Knob push by clicking | LEVEL/DATA | LEVEL/DATA | all nine knobs | all nine knobs |
-| LEDs | keys, pages, knob p-locks | keys, pages, knob p-locks | keys, pages | keys, pages, TRK |
+| Window that looks like the hardware | flat grey case | white case | silver, brushed metal plate | flat black, yellow-green screen |
+| FUNCTION legends | yes | yes | yes | yes |
+| Knob push with a click | LEVEL/DATA | LEVEL/DATA | all nine knobs | all nine knobs |
+| LEDs | keys, pages, knob parameter locks | keys, pages, knob parameter locks | keys, pages | keys, pages, TRK |
 | MIDI controller window (Learn) | yes | yes | yes | yes |
 | BeatStep Pro layout | yes | yes | no | no |
-| Elektron Transfer over USB | list, back up, load, folder copy | list, back up, load samples, folder copy | load sound packs, back up projects and sound banks | load samples |
-| Free-running speed on an M1 | 3.18x real time | 2.78x | 2.19x | 2.7x |
-| One-click launcher (macOS) | yes | yes | yes | yes |
+| Elektron Transfer through USB | list, back up, load, copy folders | list, back up, load samples, copy folders | load sound packs, back up projects and sound banks | load samples |
+| Maximum speed on an M1 | 3.18 times real time | 2.78 times | 2.19 times | 2.7 times |
+| Launcher for macOS | yes | yes | yes | yes |
 
-Upstream's Digitakt II and Digitone II paths are left as upstream had
-them.
+This fork does not change the upstream paths for the Digitakt II and the
+Digitone II.
 
-## What this fork adds
+## Changes in this fork
 
-### Windows like the hardware
+### Windows that look like the hardware
 
-Each machine's window places its keys, knobs, pads and trig keys where the
-device has them, laid out from photos of the hardware:
+Each window puts the keys, knobs, pads and trig keys in the same positions
+as on the machine. We used photos of the hardware for the layouts:
 
-- **Model:Cycles**: the flat grey case, with the blue LEVEL/DATA and white
-  VOLUME knobs and the rose REVERB SIZE and DELAY TIME knobs.
-- **Model:Samples**: the white case, with dark keys, the red-orange
-  LEVEL/DATA and white VOLUME.
-- **Digitone mk1**: the silver panel on a brushed-aluminium plate, a teal
-  FUNC key, and T1-T4 in red, yellow, green and magenta.
-- **Digitakt mk1**: the flat black panel, with an orange FUNC key and
-  orange legends, the track names under the trigs (KICK to CYMBAL, MIDI A
-  to MIDI H), QUICK MUTE, and a yellow-green screen like the hardware's
-  OLED.
+- **Model:Cycles:** a flat grey case. The LEVEL/DATA knob is blue and the
+  VOLUME knob is white. The REVERB SIZE and DELAY TIME knobs are rose.
+- **Model:Samples:** a white case with dark keys. The LEVEL/DATA knob is
+  red-orange and the VOLUME knob is white.
+- **Digitone mk1:** a silver panel on a brushed aluminium plate. The FUNC
+  key is teal. The T1 to T4 keys are red, yellow, green and magenta.
+- **Digitakt mk1:** a flat black panel with an orange FUNC key and orange
+  legends. The track names (KICK to CYMBAL, MIDI A to MIDI H) are below the
+  trig keys. The screen is yellow-green, as on the hardware.
 
-Under each key is what it does with FUNCTION held (FUNC + RECORD is COPY).
-The key LEDs light as on the hardware, and so do the four page LEDs
-(1:4 to 4:4) for 64-step patterns. On the Models each knob has its
-parameter-lock LED, and on the Digitakt TRK has its own small LED.
+Below each key, a legend shows the function of the key when you hold FUNC.
+For example, FUNC + RECORD is COPY. The key LEDs come on as on the hardware.
+The four page LEDs (1:4 to 4:4) show patterns of 64 steps. On the Models,
+each knob has an LED for its parameter lock. On the Digitakt, the TRK key
+has a small LED.
 
-**A click on a knob, without dragging, pushes it.** On the Models that is
-LEVEL/DATA. On the Digitone and Digitakt it is every knob. A drag or the
-mouse wheel turns a knob. On the Digitakt, menus work as on the hardware:
-the arrow keys move, YES or a click on LEVEL/DATA enters, and NO goes back.
+**To push a knob, click it and do not move the mouse.** On the Models, you
+can push the LEVEL/DATA knob. On the Digitone and the Digitakt, you can push
+all of the knobs. To turn a knob, drag it or use the mouse wheel.
+
+On the Digitakt, use the menus as on the hardware:
+
+- To move in a menu, push the arrow keys.
+- To open an item, push YES or click the LEVEL/DATA knob.
+- To go back, push NO.
 
 ### A MIDI controller as a second front panel
 
-MIDI > Controller... binds a controller's knobs, pads and buttons to the
-panel's own with Learn: pick a control, press Learn and move the
-controller's knob, pad or button. An endless encoder turns the knob, a pad
-plays a pad with its velocity, and a button holds a key. It goes in as panel
-input, so the firmware's MIDI CONFIG does not matter for it. Whatever no
-binding claims, such as a keyboard's notes, still goes to MIDI IN. The
-bindings are kept in `controller.json` beside the session. The DATA knob's
-push can be bound too, as DATA PUSH, and bindings made on one Model carry
-over to the other, on the knobs and keys in the same places.
+Use MIDI > Controller... to connect the knobs, pads and buttons of a MIDI
+controller to the controls of the panel. To make a binding, do these steps:
 
-`uv run python -m emu.controller --monitor` shows what a controller sends.
-See `emu/controller.py` for the file format and knob modes.
+1. Select a control in the list.
+2. Push **Learn**.
+3. Move the knob, pad or button on the controller.
 
-### A ready-made Arturia BeatStep Pro layout (the Models)
+An endless encoder turns the knob. A pad plays a pad with its velocity. A
+button holds a key. The bindings go to the firmware as panel input, thus the
+MIDI CONFIG settings of the firmware have no effect on them. Messages
+without a binding, for example the notes of a keyboard, go to MIDI IN.
 
-**BeatStep Pro layout** in the controller window binds everything at once,
-the same on both Models:
+The window keeps the bindings in `controller.json`, next to the session.
+You can also make a binding for the push of the DATA knob (DATA PUSH). The
+bindings of one Model go to the other Model, on the knobs and keys in the
+same positions.
 
-- the 16 encoders are the 16 knobs, and the step buttons the trig keys;
-- the bottom pads are TRACK, T1-T6 and PAGE;
-- the top pads are FUNCTION, PATTERN, DATA push, BACK, MACHINE, PUNCH, GATE
-  and LFO;
-- STOP, PLAY and RECORD are as on the device.
+To see the messages from a controller, use
+`uv run python -m emu.controller --monitor`. For the file format and the
+knob modes, refer to `emu/controller.py`.
 
-SETTINGS, TEMPO and RETRIG stay on screen. Write the matching MIDI Control
-Center project with
-`uv run python -m emu.beatsteppro --preset "digiemu Models.beatsteppro"`,
-send it to the BeatStep Pro with Arturia's MIDI Control Center, and press
-CNTRL. The Digitone and Digitakt have no ready-made layout: bind a
-controller to them with Learn.
+### A BeatStep Pro layout for the Models
 
-### Elektron Transfer over USB
+Push **BeatStep Pro layout** in the controller window. This button makes
+all of the bindings for an Arturia BeatStep Pro. The layout is the same on
+the two Models:
 
-Each window opens a second pair of virtual MIDI ports named like the
-hardware's USB port: **Elektron Model:Cycles**, **Elektron Model:Samples**,
-**Elektron Digitone** or **Elektron Digitakt**. Elektron Transfer finds the
-emulated machine on it, and the firmware answers with its own file
-protocol:
+- The 16 encoders turn the 16 knobs.
+- The step buttons are the trig keys.
+- The bottom pads are TRACK, T1 to T6 and PAGE.
+- The top pads are FUNCTION, PATTERN, DATA push, BACK, MACHINE, PUNCH, GATE
+  and LFO.
+- STOP, PLAY and RECORD are the same as on the machine.
 
-- On the Models, Transfer lists, backs up and loads projects, sounds and
-  samples, including folder copies
+SETTINGS, TEMPO and RETRIG have no pad. Use the window for these keys.
+
+To set up the BeatStep Pro, do these steps:
+
+1. Write the project for MIDI Control Center:
+   `uv run python -m emu.beatsteppro --preset "digiemu Models.beatsteppro"`.
+2. Send the project to the BeatStep Pro with the Arturia MIDI Control
+   Center.
+3. Push CNTRL on the BeatStep Pro.
+
+The Digitone and the Digitakt have no layout of this type. To use a
+controller with them, make the bindings with Learn.
+
+### Elektron Transfer through USB
+
+Each window opens a second pair of virtual MIDI ports. These ports have the
+same name as the USB port of the hardware:
+
+- **Elektron Model:Cycles**
+- **Elektron Model:Samples**
+- **Elektron Digitone**
+- **Elektron Digitakt**
+
+Elektron Transfer finds the emulated machine on this port. The firmware
+replies with its own file protocol. These are the results of our tests:
+
+- **Models:** Transfer lists, backs up and loads projects, sounds and
+  samples. It also copies folders
   ([MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid)).
-- On the Digitone (OS 1.44 only), it has loaded a sound pack and backed up
-  a project and a bank of sounds
+- **Digitone (OS 1.44 only):** Transfer loaded a sound pack. It backed up a
+  project and a bank of sounds
   ([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
-- On the Digitakt (OS 1.53 only), it has loaded samples
+- **Digitakt (OS 1.53 only):** Transfer loaded samples
   ([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
-The firmware reports its real OS version. Transfer's 32 KB sample blocks are
-handed to the firmware whole. `DIGIEMU_USB_LOG=1` prints every message each
-way, and the launchers turn it on, writing to the firmware folder's
-`logs/panel.log`. Check the port without Transfer:
+The firmware gives its correct OS version to Transfer. The window sends each
+32 KB block of a sample to the firmware as one message.
+
+To record all of the USB messages, set `DIGIEMU_USB_LOG=1`. The launchers
+set it for you, and they write the messages to `logs/panel.log` in the
+firmware folder.
+
+To examine the port without Transfer, use these commands:
 
 ```sh
 uv run python -m emu.usbrpc --selftest portable/firmware/<firmware folder>
-uv run python -m emu.usbrpc --ping "Elektron Digitakt"   # with the window open
+uv run python -m emu.usbrpc --ping "Elektron Digitakt"   # when the window is open
 ```
 
-The port is keyed to each firmware's SHA-256, so a modified OS build gets no
-port.
+**NOTE:** The port works only with the SHA-256 of each tested firmware. A
+modified OS build does not get a port.
 
-### Low-latency live audio, fewer dropouts and more speed
+### Less audio delay, fewer dropouts and more speed
 
-- **Latency.** The lag from a key or controller to the sound drops from
-  about 370 ms to a 40 ms cushion on a Mac (80 ms elsewhere).
-  `DIGIEMU_LIVE_MS` sets another cushion. The emulator is paced to the
-  output queue rather than the wall clock, a dry queue is refilled at once
-  (the macOS AudioQueue restarts after it runs dry), and live audio keeps
-  macOS from napping the app.
-- **Speed.** The busiest timer (PIT3) and the idle loop run natively, the
-  block budget is counted inline in the generated code, and the Models'
-  front-panel scan is answered in the patched Unicorn. The EMAC
-  multiply-accumulate instructions run as generated code instead of helper
-  calls
+- **Audio delay:** The delay from a key or a controller to the sound was
+  approximately 370 ms. It is now 40 ms on a Mac and 80 ms on other
+  computers. To set a different value, use `DIGIEMU_LIVE_MS`.
+- **Audio pace:** The output queue sets the pace of the emulator, not the
+  clock of the computer. If the queue becomes empty, the window fills it
+  again immediately. On a Mac, the audio output starts again after the queue
+  becomes empty. During live audio, macOS does not put the app to sleep.
+- **Speed:** The busiest timer (PIT3) and the idle loop run in native code.
+  The generated code counts the block budget. On the Models, the patched
+  Unicorn engine replies to the scan of the front panel. The EMAC
+  multiply-accumulate instructions run as generated code, not as calls to
+  helper functions
   ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes)).
-  On the Digitone, the DSP skips a jump routine on its hot path and gets
-  its own inline budget.
-- **Scheduling on a Mac.** The emulator and window threads stay on the
-  performance cores, and the emulator thread runs as a real-time thread
-  under live audio.
+  On the Digitone, the DSP does not use a jump routine on its fastest path.
+  The DSP also has its own block budget.
+- **Threads on a Mac:** The emulator thread and the window thread stay on
+  the performance cores. During live audio, the emulator thread is a
+  real-time thread.
 
-Free-running on an M1, before and after: Model:Cycles 1.63x to 3.18x real
-time, Model:Samples 1.55x to 2.78x, Digitone 1.11x to 2.19x, Digitakt
-1.35x to 2.7x. Screens and audio are the same with the speed-ups on and
-off.
+This table gives the maximum speed on an M1, before and after these
+changes:
+
+| Machine | Before | After |
+|---|---|---|
+| Model:Cycles | 1.63 times real time | 3.18 times |
+| Model:Samples | 1.55 times | 2.78 times |
+| Digitone | 1.11 times | 2.19 times |
+| Digitakt | 1.35 times | 2.7 times |
+
+The screens and the audio are the same with and without these changes.
 
 ### A clean first boot
 
-First-time setup boots each machine a second time from its finished
-+Drive, as a power cycle would, and saves the session from that second boot.
-On the Digitakt 1.53, the firmware's factory install (FACTORY SOUNDS to
-+DRIVE) unpacks 512 KB into a 256 KB heap buffer. A session saved straight
-after it kept the damaged heap, and the firmware froze after a Transfer
-sample load. On the hardware the next power-on clears it.
+During the first setup, the setup procedure starts each machine two times.
+The second start uses the completed +Drive, as after a power cycle. The
+setup procedure saves the session from the second start.
 
-### One-click install and launchers on macOS
+On the Digitakt 1.53, the factory install of the firmware (FACTORY SOUNDS
+to +DRIVE) puts 512 KB of data into a 256 KB heap buffer. This damages the
+heap. Before this change, the saved session kept the damaged heap. After a
+Transfer sample load, the firmware stopped. On the hardware, the next power
+cycle removes this damage.
 
-See [Installing on a Mac](#installing-on-a-mac). The launchers in
-`tools/macos` (**Open Model Cycles**, **Open Model Samples**, **Open
-Digitone** and **Open Digitakt**) resume the last session. They rebuild it
-first when the +Drive has changed, after a Transfer copy for example, so
-the firmware never runs on a stale copy of its own +Drive (on the
-Model:Samples that once made a Transfer listing loop forever).
+### Installer and launchers for macOS
 
-## Fixes along the way
+For the installation, refer to [Installation on a Mac](#installation-on-a-mac).
+The launchers are in `tools/macos`:
 
-- **Transfer on the Models:** the USB port opens only after the firmware is
-  identified. The release header is seeded, so the software-version request
-  no longer answers blank.
-- **Model:Samples:** messages over 16 KB, which Transfer uses for samples,
-  go through a scratch page in one piece.
-- **Digitakt:** the LEVEL/DATA push was not wired at all. It turned out to
-  be on a seventh panel channel (control code 48), so it now pushes.
-- **Digitone:** the DSP's thread kept a CPU protection setting wrong under
-  the inline budget, which could crash it.
-- **Models:** no stray coprocessor hook on the panel scanner's address. The
-  knob and page LED ids are checked on the device's matrix, and the select
-  switch under PITCH has no key of its own.
-- **Controller input:** merged MIDI packets are split, and START/STOP is
-  dropped while a key is tapped.
-- **Window:** a status text is redrawn only when it changes, which leaves
-  more time for emulation.
+- **Open Model Cycles**
+- **Open Model Samples**
+- **Open Digitone**
+- **Open Digitakt**
+
+A launcher opens the last session. If the +Drive changed (for example,
+after a Transfer copy), the launcher first makes a new session from the
++Drive. Thus the firmware always uses the current +Drive. On the
+Model:Samples, an old session once caused a Transfer list to repeat
+continuously.
+
+## Problems that we repaired
+
+- **Transfer on the Models:** The USB port now opens after the window
+  identifies the firmware. The firmware now gives its version to Transfer.
+  Before this repair, the version was blank.
+- **Large messages:** Transfer sends messages that are larger than 16 KB
+  for samples. The window now sends these messages to the firmware through a
+  scratch page, as one message.
+- **Digitakt LEVEL/DATA push:** The window did not send this push. The push
+  is on a seventh panel channel (control code 48). The window now sends it.
+- **Digitone DSP:** The block budget on the DSP thread did not restore a CPU
+  protection setting. This could stop the DSP. The DSP thread now restores
+  the setting.
+- **Models:** The window does not put a coprocessor hook on the address of
+  the panel scanner. We examined the LED identifiers of the knobs and the
+  pages on the matrix of the machine. The select switch below PITCH does not
+  have a key in the window.
+- **Controller input:** The window divides MIDI packets that contain more
+  than one message. It ignores START and STOP while you push a key quickly.
+- **Window:** The window shows a status text again only when the text
+  changes. This gives more time to the emulator.
 
 ## Switches
 
-Each improvement can be turned off for comparison. Set these before
-starting a window:
+You can stop each change, for example to compare the speed. Set these
+variables before you open a window:
 
-| Variable | Effect |
+| Variable | Result |
 |---|---|
-| `DIGIEMU_LIVE_MS=30` | live-audio cushion in ms (default 40 on a Mac, 80 elsewhere) |
-| `DIGIEMU_RT_THREAD=0` | no real-time emulator thread |
-| `DIGIEMU_EMAC_INLINE=0` | EMAC through the helper calls |
-| `DIGIEMU_NATIVE_TIMER=0` | PIT3 in Python |
-| `DIGIEMU_NATIVE_IDLE=0` | idle loop in Python |
-| `DIGIEMU_NATIVE_PANEL=0` | Models' panel scan in Python |
-| `DIGIEMU_DSP_TRAMPOLINE=0` | the Digitone DSP's jump routine as before |
-| `DIGIEMU_FIRST_BOOT_REBOOT=0` | first-time setup boots once |
-| `DIGIEMU_USB=0` | no USB MIDI port |
-| `DIGIEMU_USB_LOG=1` | log every USB message |
+| `DIGIEMU_LIVE_MS=30` | Sets the live audio delay in ms (default: 40 on a Mac, 80 on other computers) |
+| `DIGIEMU_RT_THREAD=0` | Stops the real-time emulator thread |
+| `DIGIEMU_EMAC_INLINE=0` | Runs EMAC through the helper functions |
+| `DIGIEMU_NATIVE_TIMER=0` | Runs PIT3 in Python |
+| `DIGIEMU_NATIVE_IDLE=0` | Runs the idle loop in Python |
+| `DIGIEMU_NATIVE_PANEL=0` | Runs the panel scan of the Models in Python |
+| `DIGIEMU_DSP_TRAMPOLINE=0` | Uses the jump routine of the Digitone DSP |
+| `DIGIEMU_FIRST_BOOT_REBOOT=0` | Starts the machine only one time during the first setup |
+| `DIGIEMU_USB=0` | Does not open the USB MIDI port |
+| `DIGIEMU_USB_LOG=1` | Records all of the USB messages |
 
-## Installing on a Mac
+## Installation on a Mac
 
-For a Mac with Apple silicon (M1 or later). This fork has no prebuilt
-release. Upstream's downloads do not have these changes, so install from
-source as below. You need an internet connection, about 3 GB of free space,
-and your `.syx` files.
+You need these items:
 
-1. On this page, click **Code > Download ZIP**. Open the ZIP in Downloads
-   and move the `digiemu-main` folder somewhere to keep it, such as
+- A Mac with Apple silicon (M1 or newer)
+- A connection to the internet
+- Approximately 3 GB of free disk space
+- Your `.syx` files
+
+This fork has no release package. The upstream downloads do not have these
+changes. Thus you must install from the source, as follows:
+
+1. On this page, click **Code > Download ZIP**.
+2. Open the ZIP file in Downloads.
+3. Move the `digiemu-main` folder to a permanent location, for example
    Documents.
-2. Open `digiemu-main/tools/macos` and double-click
-   **Install digiemu.command**. macOS says it cannot verify the file: open
-   **System Settings > Privacy & Security**, scroll down, click **Open
-   Anyway** next to "Install digiemu.command", and confirm. (Or open
-   Terminal, type `zsh ` with a space, drag the file onto the window, and
-   press Return.)
-3. If macOS offers to install the **command line developer tools**, click
-   **Install**, wait for it to finish, and double-click
+4. Open `digiemu-main/tools/macos`.
+5. Double-click **Install digiemu.command**.
+6. If macOS cannot verify the file, open **System Settings > Privacy &
+   Security**. Scroll down and click **Open Anyway** next to "Install
+   digiemu.command". Then confirm.
+7. If macOS asks you to install the **command line developer tools**, click
+   **Install**. When the installation is complete, double-click
    **Install digiemu.command** again.
-4. The installer sets everything up by itself: uv and Python 3.12, the
-   project's packages, cmake, and the emulator's patched Unicorn engine
-   (built on your Mac, which takes a few minutes). When it asks, pick your
-   `.syx` files (Command-click to pick several). Each takes about a minute
-   to set up, and the installer then opens the `tools/macos` folder.
-5. Double-click **Open Model Cycles.command**, **Open Model
-   Samples.command**, **Open Digitone.command** or **Open
-   Digitakt.command** to play. Closing the window saves the session.
+8. When the installer asks for the firmware, select your `.syx` files. To
+   select more than one file, hold Command and click each file.
+9. Wait until the installer opens the `tools/macos` folder.
+10. To play, double-click **Open Model Cycles.command**, **Open Model
+    Samples.command**, **Open Digitone.command** or **Open
+    Digitakt.command**.
 
-Run the installer again at any time: what is already done is skipped, so it
-is also how to add another machine's firmware later. Your +Drives and
-sessions are kept in `portable/firmware` inside the folder: copy that folder
-to keep them safe, or back up with Transfer.
+The installer gets uv, Python 3.12, the project packages and cmake. Then it
+builds the patched Unicorn engine on your Mac. This takes some minutes.
+Each firmware file takes approximately one minute.
 
-To record a machine's MIDI in a DAW, use the virtual port named after it
-(for example "Model:Cycles (digiemu)"), not the "Elektron ..." port, which
-is the USB stand-in for Transfer.
+When you close a window, the window saves the session.
 
-Developers who prefer git:
-`git clone https://github.com/leonardolopezchavira/digiemu.git`, then
-`zsh "digiemu/tools/macos/Install digiemu.command"`.
+You can start the installer again at any time. It does not do the completed
+steps again. To add the firmware of a different machine, start the
+installer again.
+
+The +Drives and the sessions are in `portable/firmware`, in the
+`digiemu-main` folder. To keep them safe, make a copy of that folder, or
+back up the machine with Transfer.
+
+**NOTE:** To record the MIDI of a machine in a DAW, use the virtual port
+with the name of the machine (for example, "Model:Cycles (digiemu)"). Do not
+use the "Elektron ..." port. That port is the USB port for Transfer.
+
+If you use git, do these steps:
+
+1. Enter `git clone https://github.com/leonardolopezchavira/digiemu.git`.
+2. Enter `zsh "digiemu/tools/macos/Install digiemu.command"`.
 
 ## Windows
 
-Nothing here has been tried on Windows. From the code:
+We did not do tests on Windows. From the code, we expect these results:
 
-- **Expected to work:** the windows (layouts, cases, legends, LEDs, knob
-  push), the controller window and the BeatStep Pro layout, the quicker
-  controller input, the clean first boot and the emulator speed-ups. The
-  speed-ups live in the patched Unicorn that
-  `tools\install-patched-unicorn.ps1` builds.
-- **Mac only for now:**
-  - the 40 ms cushion (Windows keeps 80 ms);
-  - the performance-core and real-time thread settings;
-  - Transfer: the USB port is a virtual MIDI port, which Windows cannot
-    create without a loopback driver such as loopMIDI;
-  - the one-click installer and launchers.
+- **These parts can work on Windows:**
+  - The windows (layouts, cases, legends, LEDs and knob push)
+  - The controller window and the BeatStep Pro layout
+  - The faster controller input
+  - The clean first boot
+  - The speed changes in the patched Unicorn engine, which
+    `tools\install-patched-unicorn.ps1` builds
+- **These parts work only on a Mac:**
+  - The 40 ms audio delay (Windows uses 80 ms)
+  - The settings for the performance cores and the real-time thread
+  - Transfer. The USB port is a virtual MIDI port. Windows cannot make a
+    virtual port without a loopback driver, for example loopMIDI.
+  - The installer and the launchers
 
-## Documentation
+## Documents
 
-| | |
+| Document | Contents |
 |---|---|
-| [docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md) | Upstream digiemu's README: the general guide |
+| [docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md) | The upstream README of digiemu: the general guide |
 | [MODELS.md](MODELS.md) | The Model:Cycles and Model:Samples: panel, LEDs, USB port and Transfer |
-| [DIGITONE-MK1.md](DIGITONE-MK1.md) | The Digitone mk1: its second CPU, panel, speed and USB port |
-| [DIGITAKT-MK1.md](DIGITAKT-MK1.md) | The Digitakt mk1: boot, panel, audio, USB port and the first-boot heap overrun |
-| [patches/README.md](patches/README.md) | The Unicorn patches: inline budget, native timer, idle and panel, inline EMAC |
-| [docs/STATUS.md](docs/STATUS.md) | Where the emulation stands |
+| [DIGITONE-MK1.md](DIGITONE-MK1.md) | The Digitone mk1: second CPU, panel, speed and USB port |
+| [DIGITAKT-MK1.md](DIGITAKT-MK1.md) | The Digitakt mk1: boot, panel, audio, USB port and the heap damage during the first boot |
+| [patches/README.md](patches/README.md) | The Unicorn patches: block budget, native timer, idle loop, panel and EMAC |
+| [docs/STATUS.md](docs/STATUS.md) | The status of the emulation |
 
 ## Licence and credits
 
-GPL-2.0-or-later, as upstream ([LICENSE](LICENSE)). The patches in
-`patches/` modify QEMU source vendored inside Unicorn, so they carry its
-licence. **No Elektron firmware is included**; it is copyright Elektron.
-digiemu itself is upstream's work (see
-[docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md#relationship-to-digikit)
-for its own origins in m-dwyer/digikit).
+The licence is GPL-2.0-or-later, the same as upstream ([LICENSE](LICENSE)).
+The patches in `patches/` change QEMU source code in Unicorn, thus they
+have the QEMU licence. **This repository does not contain Elektron
+firmware.** Elektron has the copyright of its firmware. The upstream authors
+wrote digiemu. For the origin of digiemu in m-dwyer/digikit, refer to
+[docs/UPSTREAM-DIGIEMU-README.md](docs/UPSTREAM-DIGIEMU-README.md#relationship-to-digikit).

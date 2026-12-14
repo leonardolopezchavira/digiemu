@@ -192,78 +192,104 @@ On the reference desktop, OS 1.43:
 
 ## The window
 
-`emu/dnpanel.py` lays the window out like the silver Digitone mk1's panel,
-on a brushed-aluminium plate drawn as one image with a screw in each
-corner: MAIN VOLUME and LEVEL/DATA down the left, the eight encoders right
-of the screen with the parameter pages under them, FUNC (teal), the menu
-keys (SONG, GLOBAL, VOICE, TEMPO) and transport at the left, and T1-T4 in
-red, yellow, green and magenta beside the trig keys. Each key shows its
-FUNC combination under it. A click on any of the nine knobs pushes it; a
-drag turns it. MIDI > Controller... binds a MIDI controller with Learn, as
-on the Models; there is no ready-made BeatStep Pro layout for the
-Digitone.
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+`emu/dnpanel.py` makes a window with the layout of the silver panel of the
+Digitone mk1. The panel is on a brushed aluminium plate, with a screw in
+each corner. The window has these controls:
+
+- MAIN VOLUME and LEVEL/DATA on the left side
+- The eight encoders to the right of the screen, with the parameter page
+  keys below them
+- FUNC (teal), the menu keys (SONG, GLOBAL, VOICE, TEMPO) and the transport
+  keys on the left side
+- T1 to T4 (red, yellow, green and magenta) next to the trig keys
+
+Below each key, a legend shows the function of the key with FUNC.
+
+- To push a knob, click it. You can push all nine knobs.
+- To turn a knob, drag it.
+
+To connect a MIDI controller, use MIDI > Controller... and Learn, as on the
+Models. The Digitone has no BeatStep Pro layout.
 
 ## Speed on an Apple silicon Mac
 
-On an M1 MacBook Air with OS 1.44, the DSP render thread was the
-bottleneck. Two changes took the free-running speed from about 1.0x to
-2.19x real time, with byte-identical renders:
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
 
-- **The DSP's jump routine.** Vector 96's trampoline (0x47fffff0) sits on
-  the render's hot data page, so every pass through it flushed generated
-  code. `emu/dsplink.py` skips it (`DIGIEMU_DSP_TRAMPOLINE=0` turns that
-  off): live dropouts went from 13 to 0 or 1 in 90 seconds.
-- **Inline EMAC** in the patched Unicorn
-  ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes);
-  `DIGIEMU_EMAC_INLINE=0` turns it off), and an inline block budget on the
-  DSP thread too: 1.11x to 2.19x.
+On an M1 MacBook Air with OS 1.44, the DSP render thread was the slowest
+part. Two changes increased the maximum speed from approximately 1.0 to
+2.19 times real time. The renders are the same byte for byte:
 
-Play it with `tools/macos/Open Digitone.command`; `tools/dncapbench.py`
-measures the speed headless.
+- **The jump routine of the DSP:** The trampoline of vector 96
+  (0x47fffff0) is on the data page that the render uses most. Thus each
+  pass through the trampoline removed the generated code. `emu/dsplink.py`
+  does not use the trampoline. In 90 seconds of live audio, the dropouts
+  decreased from 13 to 0 or 1. To use the trampoline again, set
+  `DIGIEMU_DSP_TRAMPOLINE=0`.
+- **Inline EMAC in the patched Unicorn engine:** Refer to
+  [patches/README.md](patches/README.md#what-the-inline-emac-patch-changes).
+  The DSP thread also counts its block budget in the generated code. These
+  changes increased the speed from 1.11 to 2.19 times real time. To stop
+  inline EMAC, set `DIGIEMU_EMAC_INLINE=0`.
+
+To play the Digitone, use `tools/macos/Open Digitone.command`. To measure
+the speed without a window, use `tools/dncapbench.py`.
 
 ## The USB MIDI port (Transfer)
 
-On OS 1.44 the Digitone window opens a second pair of virtual MIDI ports
-named **Elektron Digitone**, standing in for the hardware's USB port, as the
-Models' windows do (`emu/usbrpc.py`, [MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid)).
-The firmware has Elektron's whole file protocol (`MidiRpcDispatcher`,
-`Midi::handleSysexRpc`, the `MidiRpcData*` and `MidiRpcFs*` requests). The
-`[[usb]]` table in `devices/digitone.toml` gives its two hook points, found
-by matching the Model:Cycles 1.13 routines' code (each pattern matches once
-in the 1.44 image):
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+On OS 1.44, the Digitone window opens a second pair of virtual MIDI ports.
+The name of these ports is **Elektron Digitone**. They are a replacement for
+the USB port of the hardware, as on the Models (`emu/usbrpc.py`,
+[MODELS.md](MODELS.md#the-usb-midi-port-transfer-and-elektroid)).
+
+The firmware contains the full file protocol of Elektron
+(`MidiRpcDispatcher`, `Midi::handleSysexRpc`, and the `MidiRpcData*` and
+`MidiRpcFs*` requests). The `[[usb]]` table in `devices/digitone.toml`
+gives the two hook points. We found them when we compared the code with the
+routines of the Model:Cycles 1.13. Each pattern occurs one time in the 1.44
+image:
 
 | | Model:Cycles 1.13 | Digitone 1.44 |
 |---|---|---|
-| RPC entry (DIN relabelled as USB) | 0x40080880 | 0x400e9d88 |
-| USB writer (the replies) | 0x400828fe | 0x400ee5c8 |
-| Release header copy | 0x40fde7b4 | 0x419eaecc |
+| RPC entry (changes DIN to USB) | 0x40080880 | 0x400e9d88 |
+| USB writer (sends the replies) | 0x400828fe | 0x400ee5c8 |
+| Copy of the release header | 0x40fde7b4 | 0x419eaecc |
 
 MAIN OS 1.44 reads the release header from flash offset 0x80000
-(0x400fbb6c), with its "loaded" flag in the longword before it; the port
-seeds it from the .syx anyway. OS 1.43 has no `[[usb]]` table, so it gets no
-port.
+(0x400fbb6c). The "loaded" flag is in the longword before the header. The
+port also writes the header from the .syx file. OS 1.43 has no `[[usb]]`
+table, thus it has no port.
 
-Checked headless, through both hooks and the chunked DIN delivery: the ping
-answers device id 20, 22 opcodes (01-04, 06, 07, 09, 50-5E), name
-"Digitone"; the software version answers 1.44 (build 0107); and the data
-listing (opcode 0x53) lists `/projects` and `/soundbanks`, the 128 project
-slots, sound banks A-H, and bank A's factory sounds. With the window
-running, Elektron Transfer on macOS found the Digitone on the virtual port,
-loaded a sound pack onto it, and backed up a project and a bank of sounds
-from it (2026-12-09), so both writes and reads go through.
+We did these tests without a window, through the two hooks and the DIN
+chunks:
+
+- The ping gives device id 20, 22 opcodes (01-04, 06, 07, 09, 50-5E) and
+  the name "Digitone".
+- The software version is 1.44 (build 0107).
+- The data list (opcode 0x53) shows `/projects` and `/soundbanks`, the 128
+  project slots, the sound banks A to H, and the factory sounds of bank A.
+
+With the window open, Elektron Transfer on macOS found the Digitone on the
+virtual port (2026-12-09). Transfer loaded a sound pack. It also backed up a
+project and a bank of sounds. Thus the port can write and read.
+
+To examine the port without a window, use this command:
 
 ```sh
 uv run python -m emu.usbrpc --selftest "$HOME/Library/Application Support/digiemu/firmware/dn1-1.44-d4f200d0"
 ```
 
-and, with the window running:
+To examine the port when the window is open, use this command:
 
 ```sh
 uv run python -m emu.usbrpc --ping "Elektron Digitone"
 ```
 
-The same two patterns also match once each in the Digitakt mk1 1.53 image
-(0x400d484c and 0x400d6e1e), which now has the port too
+The same two patterns also occur one time each in the Digitakt mk1 1.53
+image (0x400d484c and 0x400d6e1e). Thus the Digitakt also has the port
 ([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
 ## Known limits
@@ -295,9 +321,15 @@ The same two patterns also match once each in the Digitakt mk1 1.53 image
 
 ## First-time setup boots twice
 
-As on the Digitakt, first-time setup boots the finished +Drive a second time
-and saves the session from that boot, as a power cycle would
-([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-first-boots-heap-overrun): the
-Digitakt's factory install overruns a heap buffer). On this product the
-second boot comes up and is accepted; an overrun was not looked for here.
-`DIGIEMU_FIRST_BOOT_REBOOT=0` turns it off.
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+During the first setup, the setup procedure starts the machine two times, as
+on the Digitakt. The second start uses the completed +Drive, as after a
+power cycle. The setup procedure saves the session from the second start.
+
+On the Digitakt, the factory install puts too much data into a heap buffer
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-first-boots-heap-overrun)). On the
+Digitone, the second start is correct. We did not look for this problem on
+the Digitone.
+
+To start the machine only one time, set `DIGIEMU_FIRST_BOOT_REBOOT=0`.
