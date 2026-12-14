@@ -275,7 +275,9 @@ class NativeBudgetTimer:
                                  ctypes.byref(self.timer))
             if err:
                 raise RuntimeError('uc_digikit_inline_budget failed: %d' % err)
-            self.sync = lambda: _inline_sync(handle)
+            from emu.fastuc import keep_gil
+            sync = keep_gil(_inline_sync)
+            self.sync = lambda: sync(handle)
             return
         err = _add_budget_timer(_handle(uc), ctypes.byref(self.hook),
                                 ctypes.byref(self.state),

@@ -658,6 +658,18 @@ class Emulator(threading.Thread):
         # DIGIEMU_PROFILE=1: sample this thread's stack (emu/sampler.py) and
         # print where its time goes every PROFILE_EVERY_S.
         self._sampler = sampler.maybe_start()
+        # A thread that needs the GIL back (this one, after every call into
+        # the engine and in every Python hook) waits until the holder lets
+        # go, which a busy thread does only every switch interval (5 ms by
+        # default). Measured on a 4-core Windows laptop, that wait was a
+        # third of this thread's time. A shorter interval caps it.
+        # DIGIEMU_SWITCH_MS sets it; 0 leaves Python's default.
+        try:
+            switch_ms = float(os.environ.get('DIGIEMU_SWITCH_MS', '0.5'))
+        except ValueError:
+            switch_ms = 0.5
+        if switch_ms > 0:
+            sys.setswitchinterval(switch_ms / 1000.0)
         self._sampler_t = time.time()
         try:
             self._run()
