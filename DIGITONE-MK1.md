@@ -292,3 +292,12 @@ The same two patterns also match once each in the Digitakt mk1 1.53 image
 | `emu/panelleds.py` | the LED stream; the Digitone's seed addresses |
 | `emu/edma_sw.py` | eDMA, including SSRT starts (channel 47) |
 | `tests/test_dsplink.py` | the DSP model on a synthetic section 7, no firmware |
+
+## First-time setup boots twice
+
+As on the Digitakt, first-time setup boots the finished +Drive a second time
+and saves the session from that boot, as a power cycle would
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-first-boots-heap-overrun): the
+Digitakt's factory install overruns a heap buffer). On this product the
+second boot comes up and is accepted; an overrun was not looked for here.
+`DIGIEMU_FIRST_BOOT_REBOOT=0` turns it off.

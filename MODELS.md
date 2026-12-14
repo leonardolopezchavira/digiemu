@@ -222,3 +222,12 @@ Transfer accepts the virtual port on macOS. Still open: whether Elektroid
 on Linux lists virtual ALSA ports. `DIGIEMU_USB_LOG=1` prints one line per
 message each way. `DIGIEMU_USB=0` leaves
 the port closed.
+
+## First-time setup boots twice
+
+As on the Digitakt, first-time setup boots the finished +Drive a second time
+and saves the session from that boot, as a power cycle would
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-first-boots-heap-overrun): the
+Digitakt's factory install overruns a heap buffer). On this product the
+second boot comes up and is accepted; an overrun was not looked for here.
+`DIGIEMU_FIRST_BOOT_REBOOT=0` turns it off.

@@ -57,7 +57,7 @@ Model:Samples OS 1.13, SHA-256
   Digitakt on OS 1.53), a 40 ms live-audio cushion, a second boot after
   first-time setup (the Digitakt's factory install damages its heap), and
   free-running speeds of 3.18x (Model:Cycles), 2.78x (Model:Samples),
-  2.19x (Digitone) and 2.7x (Digitakt) real time. The README's "This fork"
+  2.19x (Digitone) and 2.7x (Digitakt) real time. The README's "Where each machine stands"
   section has the table.
 - **Checking a build before it is flashed** (`emu.fwcheck`,
   [FIRMWARE-CHECK.md](FIRMWARE-CHECK.md)). It runs the stages below and
