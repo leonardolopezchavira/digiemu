@@ -7,12 +7,14 @@
 #   2. uv, which fetches Python 3.12 and the project's packages
 #   3. cmake, to build the emulator's patched Unicorn engine
 #   4. the patched Unicorn (tools/install-patched-unicorn.sh), if not built
-#   5. your firmware: pick the Model:Cycles / Model:Samples / Digitone .syx
+#   5. your firmware: pick the Model:Cycles / Model:Samples / Digitone /
+#      Digitakt .syx
 #      files (DIGIEMU_INSTALL_SYX, one path per line, gives them without the
 #      dialog)
 #
 # Then open them with "Open Model Cycles.command", "Open Model
-# Samples.command" and "Open Digitone.command" in this same folder.
+# Samples.command", "Open Digitone.command" and "Open Digitakt.command" in
+# this same folder.
 
 R="${0:A:h:h:h}"
 HERE="${0:A:h}"
@@ -82,9 +84,9 @@ if [[ -n $DIGIEMU_INSTALL_SYX ]]; then
   syx=(${(f)DIGIEMU_INSTALL_SYX})
 else
   print "Pick the firmware files you downloaded from elektron.se:"
-  print "model-cycles_OS1.13.syx, model-samples_OS1.13.syx and/or"
-  print "Digitone_and_Digitone_Keys_OS1.44.syx."
-  picked=$(osascript -e 'set fs to choose file with prompt "Pick your Model:Cycles, Model:Samples and/or Digitone firmware (.syx). Command-click to pick several." with multiple selections allowed
+  print "model-cycles_OS1.13.syx, model-samples_OS1.13.syx,"
+  print "Digitone_and_Digitone_Keys_OS1.44.syx and/or Digitakt_OS1.53.syx."
+  picked=$(osascript -e 'set fs to choose file with prompt "Pick your Model:Cycles, Model:Samples, Digitone and/or Digitakt firmware (.syx). Command-click to pick several." with multiple selections allowed
 set out to ""
 repeat with f in fs
   set out to out & POSIX path of f & linefeed
@@ -104,5 +106,5 @@ done
 step "Installed"
 "$PY" -m emu.portable --list
 [[ -z $DIGIEMU_INSTALL_SYX ]] && open "$HERE"
-finish "Done. To play, double-click \"Open Model Cycles\", \"Open Model Samples\"
-or \"Open Digitone\" in the folder that just opened ($HERE)."
+finish "Done. To play, double-click \"Open Model Cycles\", \"Open Model Samples\",
+\"Open Digitone\" or \"Open Digitakt\" in the folder that just opened ($HERE)."

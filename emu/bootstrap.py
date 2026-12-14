@@ -1468,7 +1468,25 @@ def _stage_ok(stages, name, inputs, outputs):
             and all(os.path.exists(p) for p in outputs))
 
 
-def first_run(paths, progress=None, cancel=None, options=None):
+def reboot_after_first_boot():
+    """-> True when first_run boots the firmware a second time after its
+    first boot (DIGIEMU_FIRST_BOOT_REBOOT=0 turns it off).
+
+    A first boot runs the firmware's factory install, and on the Digitakt
+    1.53 that install overruns a heap buffer: FACTORY SOUNDS -> +DRIVE asks
+    for 256 KB (0x400e5716) and unpacks 512 KB of sounds into it
+    (0x400ea964), which wipes the free-list header of the block after it.
+    The hardware is power-cycled long before that matters; a gui.snap
+    stamped straight after the install keeps the damaged heap in every
+    session, and the first big round of frees (closing a sample Transfer
+    wrote) links live memory into a free list and the firmware dies in
+    std::terminate. The second boot reads the finished +Drive, skips the
+    install, and its heap is clean. It costs one more cold boot, intro and
+    settle (about 10 s), once per card."""
+    return os.environ.get('DIGIEMU_FIRST_BOOT_REBOOT', '1') != '0'
+
+
+def first_run(paths, progress=None, cancel=None, options=None, _reboot=True):
     """Run every stage that does not verify; -> the gui.snap path.
 
     Must be called with os.environ already holding paths.env() (checked).
@@ -1483,6 +1501,10 @@ def first_run(paths, progress=None, cancel=None, options=None):
     stamped only if accept_settled passes; then state['card'] is the card as
     the settle left it and state['first_boot'] records that first boot
     finished on this card.
+
+    When the cold boot found an uninitialised +Drive (the firmware's factory
+    install ran in this chain), the chain runs once more from the finished
+    card and gui.snap comes from that second boot (reboot_after_first_boot).
 
     Raises StepFailed (with .step) when a stage cannot finish, Cancelled when
     `cancel()` turns true or `progress` raises it.
@@ -1767,6 +1789,24 @@ def first_run(paths, progress=None, cancel=None, options=None):
     elif 'card' not in read_state(paths):
         _update_state(paths, lambda s: s.__setitem__(
             'card', stages['settle'].get('card_after')))
+    if (_reboot and 'ladder' in todo and 'settle' in todo
+            and (stages.get('ladder') or {}).get('first_boot')
+            and reboot_after_first_boot()):
+        # The first boot's snapshots carry the factory install's heap (see
+        # reboot_after_first_boot): boot the finished card once more. The
+        # first_boot marker the settle left keeps vouching for the card.
+        overall.enter('ladder')
+        _emitter(overall, 'ladder')(
+            'note', 'first boot finished: booting once more from the '
+            '+Drive, as after a power cycle')
+
+        def forget_chain(state):
+            for name in ('ladder', 'intro', 'settle'):
+                (state.get('stages') or {}).pop(name, None)
+            state.pop('card', None)
+        _update_state(paths, forget_chain)
+        return first_run(paths, progress=progress, cancel=cancel,
+                         options=options, _reboot=False)
     return paths.gui
 
 

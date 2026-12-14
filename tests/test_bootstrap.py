@@ -1130,6 +1130,9 @@ class StubbedFirstRunTest(Folder):
                     os.environ[k] = v
         self.addCleanup(restore)
         os.environ.update(env)
+        # One chain per first run here; FirstBootRebootTest turns the second
+        # boot after a first boot back on.
+        self.reboot(False)
         self.calls = []
         self.kw = {}
         self.heads = []
@@ -1203,6 +1206,12 @@ class StubbedFirstRunTest(Folder):
         return {'card': 'ok' if first_boot else 'initialised', 'ram': None}
 
     # -- helpers ---------------------------------------------------------
+    def reboot(self, on):
+        patcher = mock.patch.dict(os.environ, {
+            'DIGIEMU_FIRST_BOOT_REBOOT': '1' if on else '0'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def run_first(self):
         self.calls.clear()
         self.heads.clear()
@@ -1431,6 +1440,66 @@ class PrepareCardSparseTest(Folder):
         if not sparse.is_sparse(card) and os.name == 'nt':
             self.skipTest('no sparse files here')
         self.assertLess(sparse.allocated_size(card), 16 * MB)
+
+
+class FirstBootRebootTest(StubbedFirstRunTest):
+    """After a first boot (the factory install ran), first_run boots the
+    finished card once more and gui.snap comes from that second boot: the
+    Digitakt 1.53's install overruns a heap buffer, and a snapshot of that
+    heap froze the firmware once Transfer wrote samples."""
+
+    def setUp(self):
+        super().setUp()
+        self.reboot(True)
+
+    def test_a_first_boot_is_followed_by_a_second_one(self):
+        p = self.paths
+        self.assertEqual(self.run_first(), p.gui)
+        self.assertEqual(self.calls, ['extract', 'ladder', 'intro', 'settle',
+                                      'ladder', 'intro', 'settle'])
+        # The second cold boot found the finished +Drive, so the firmware
+        # skipped its install, and its settle was accepted as such.
+        self.assertEqual(self.heads[0][:4] != bootstrap.BEEFBACE, True)
+        self.assertEqual(self.heads[1][:4], bootstrap.BEEFBACE)
+        self.assertEqual(self.first_boots, [True, False])
+        state = read_state(p)
+        self.assertIn('first_boot', state)
+        self.assertIs(state['stages']['ladder']['first_boot'], False)
+        self.assertEqual(state['card'], card_stamp(p.card))
+        self.assertEqual(choose_snapshot(p), (p.gui, 'gui'))
+        texts = [e.text for e in self.events]
+        self.assertTrue(any('booting once more' in t for t in texts), texts)
+        # And then nothing to do.
+        self.run_first()
+        self.assertEqual(self.calls, [])
+
+    def test_a_rebuild_of_a_finished_card_boots_once(self):
+        p = self.paths
+        self.run_first()
+        self.play(2_000_000_000_000_000_000)
+        os.utime(p.card, ns=(3_000_000_000_000_000_000,) * 2)
+        self.run_first()
+        self.assertEqual(self.calls, ['ladder', 'intro', 'settle'])
+
+    def test_the_switch_turns_it_off(self):
+        self.reboot(False)
+        self.run_first()
+        self.assertEqual(self.calls, ['extract', 'ladder', 'intro', 'settle'])
+        self.assertIs(read_state(self.paths)['stages']['ladder']['first_boot'],
+                      True)
+
+    def test_the_default_is_on(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop('DIGIEMU_FIRST_BOOT_REBOOT', None)
+            self.assertTrue(bootstrap.reboot_after_first_boot())
+            os.environ['DIGIEMU_FIRST_BOOT_REBOOT'] = '0'
+            self.assertFalse(bootstrap.reboot_after_first_boot())
+
+
+# Only its own tests: the stubbed chain's tests count one chain per first run.
+for _name in dir(StubbedFirstRunTest):
+    if _name.startswith('test_') and _name not in vars(FirstBootRebootTest):
+        setattr(FirstBootRebootTest, _name, None)
 
 
 if __name__ == '__main__':

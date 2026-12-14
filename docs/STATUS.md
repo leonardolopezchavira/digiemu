@@ -50,12 +50,14 @@ Model:Samples OS 1.13, SHA-256
   `emu/modelboard.py`: the panel the main CPU scans itself, the I2C codec
   and the PIT1 delay. The Model:Samples loads samples like the Digitakt.
 - **This fork (Dec 2026), on an M1 Mac:** hardware-like windows for the
-  Model:Cycles, Model:Samples and Digitone mk1 (cases, FUNCTION legends,
-  LEDs, knob push), a MIDI controller window with Learn on all three and a
-  BeatStep Pro layout for the Models, Elektron Transfer over a virtual USB
-  MIDI port on all three (Digitone on OS 1.44 only), a 40 ms live-audio
-  cushion, and free-running speeds of 3.18x (Model:Cycles), 2.78x
-  (Model:Samples) and 2.19x (Digitone) real time. The README's "This fork"
+  Model:Cycles, Model:Samples, Digitone mk1 and Digitakt mk1 (cases,
+  FUNCTION legends, LEDs, knob push), a MIDI controller window with Learn
+  on all four and a BeatStep Pro layout for the Models, Elektron Transfer
+  over a virtual USB MIDI port on all four (Digitone on OS 1.44 only,
+  Digitakt on OS 1.53), a 40 ms live-audio cushion, a second boot after
+  first-time setup (the Digitakt's factory install damages its heap), and
+  free-running speeds of 3.18x (Model:Cycles), 2.78x (Model:Samples),
+  2.19x (Digitone) and 2.7x (Digitakt) real time. The README's "This fork"
   section has the table.
 - **Checking a build before it is flashed** (`emu.fwcheck`,
   [FIRMWARE-CHECK.md](FIRMWARE-CHECK.md)). It runs the stages below and

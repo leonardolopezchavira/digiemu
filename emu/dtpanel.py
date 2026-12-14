@@ -71,6 +71,14 @@ from emu.gui import ON, OFF, Emulator, H, W
 _PIXEL = [ON if v else OFF for v in range(256)]
 
 
+def screen_pixels(on=None):
+    """-> _PIXEL with a lit pixel drawn in `on` (r, g, b) instead of ON."""
+    if on is None:
+        return _PIXEL
+    lit = bytes(on)
+    return [lit if v else OFF for v in range(256)]
+
+
 def _midi_settings_path(snapshot):
     """-> where the MIDI menu's choice is kept: the firmware's folder under
     the portable app (firmware/<name>/snapshots/<build>/x.snap), else next
@@ -266,6 +274,9 @@ class DigitaktPanel(tk.Tk):
     ENCODERS = ENCODERS
     PANEL_W, PANEL_H = PANEL_W, PANEL_H
     SCREEN_X, SCREEN_Y = SCREEN_X, SCREEN_Y
+    # The colour of a lit OLED pixel, (r, g, b), or None for the default
+    # (emu/gui.py's ON). The Digitakt's screen is yellow-green.
+    SCREEN_ON = None
     # The OLED's zoom: 128x64 drawn SCREEN_SCALE times over. The Models'
     # window draws it smaller, at the hardware's proportions.
     SCREEN_SCALE = SCALE
@@ -856,7 +867,10 @@ class DigitaktPanel(tk.Tk):
         if frame == getattr(self, '_last_frame', None):
             return
         self._last_frame = frame
-        body = b''.join(map(_PIXEL.__getitem__, frame))
+        pixels = getattr(self, '_pixels', None)
+        if pixels is None:
+            pixels = self._pixels = screen_pixels(self.SCREEN_ON)
+        body = b''.join(map(pixels.__getitem__, frame))
         self.screen.put(b'P6\n%d %d\n255\n' % (W, H) + body, to=(0, 0, W, H))
         # copy -zoom writes into the existing image; PhotoImage.zoom would
         # allocate a new one on every refresh.
@@ -1545,7 +1559,15 @@ def main(argv):
     on the card -- rebuild to see them; 64 (USAGE_ERROR) for arguments it
     cannot parse.
     """
-    return run(argv, DigitaktPanel)
+    return run(argv, _digitakt_window())
+
+
+def _digitakt_window():
+    """-> the Digitakt mk1's window class: DigitaktPanel's machinery with the
+    hardware's layout and black case (emu/dt1panel.py). Imported here, not at
+    the top: dt1panel builds on this module."""
+    from emu import dt1panel
+    return dt1panel.DigitaktMk1Panel
 
 
 def run(argv, panel_cls, prog='python -m emu.dtpanel',

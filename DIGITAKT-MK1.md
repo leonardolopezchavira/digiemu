@@ -749,8 +749,39 @@ Upstream digikit (checked 09-23) has no audio output at all: its audio lives
 on the Digitakt II's SHARC, which nothing there emulates.
 
 
+## The USB MIDI port (Transfer)
 
+On OS 1.53 the Digitakt window opens a second pair of virtual MIDI ports
+named **Elektron Digitakt**, standing in for the hardware's USB port, as the
+Digitone's and the Models' windows do (`emu/usbrpc.py`,
+[DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)). The
+`[[usb]]` table in `devices/digitakt.toml` gives the hook points, found by
+matching the Model:Cycles 1.13 and Digitone 1.44 routines' code (the first
+32 bytes of each match once in the 1.53 image, byte for byte):
 
+| | Digitone 1.44 | Digitakt 1.53 |
+|---|---|---|
+| RPC entry (DIN relabelled as USB) | 0x400e9d88 | 0x400d484c |
+| USB writer (the replies) | 0x400ee5c8 | 0x400d6e1e |
+| Release header copy | 0x419eaecc | 0x421ed5a8 |
+
+MAIN OS 1.53 reads the release header from flash offset 0x80000 at
+0x400e8954 (the Digitone's 0x400fbb6c, same code), with its "loaded" flag
+in the longword before it (0x421ed5a4); the port seeds it from the .syx.
+
+Checked headless on a copy of a fresh +Drive (2026-12-14): the ping answers
+device id 12, 44 opcodes (the Digitone's 22 plus the sample file system's,
+0x10-0x46), name "Digitakt"; the software version answers 1.53 (build
+0104); the data listing (0x53) gives `/projects` and `/soundbanks`, the 128
+project slots, sound banks A-H and bank A's factory sounds; the sample file
+system lists `/factory` and `/incoming`. A 64 KB file written in two 32 KB
+blocks (37,476-byte SysEx each, the big-message path through the scratch
+page at 0x5F000000, which nothing maps on this board) was listed, read back
+byte for byte and deleted. Transfer itself has not been tried on it yet.
+
+```sh
+uv run python -m emu.usbrpc --selftest portable/firmware/dt1-1.53-9bdd44bb
+```
 
 ## Known limits
 

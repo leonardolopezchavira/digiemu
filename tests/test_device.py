@@ -149,8 +149,10 @@ class ParseTest(unittest.TestCase):
         """[boot]: what the panel tells a bootstrap (emu/bootrom.py)."""
         dt = device.load(os.path.join(DEVICES, 'digitakt.toml'))
         dn = device.load(os.path.join(DEVICES, 'digitone.toml'))
+        # Seven: the LEVEL/DATA push is channel 6 (code 48). The bootstrap
+        # takes seven group reports as it took six (measured 2026-12-13).
         self.assertEqual((dt.ui_card, dt.button_groups(), dt.straps),
-                         (4, 6, {}))
+                         (4, 7, {}))
         self.assertEqual((dn.ui_card, dn.button_groups(), dn.straps),
                          (8, 7, {0xEC09401B: 0x08}))
         for bad in ('ui_card = 300', 'straps = { "PORT" = 1 }',
