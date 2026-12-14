@@ -114,7 +114,7 @@ class DeviceChoiceTest(unittest.TestCase):
                                 ('audioqueue', (44100, 2, 16, 20, False)),
                                 ('pulse', (44100, 2, 16, 20))])
 
-    def test_windows_live_audio_uses_wasapi(self):
+    def test_windows_live_audio_uses_wasapi_on_request(self):
         made = []
 
         def fake(name):
@@ -122,11 +122,12 @@ class DeviceChoiceTest(unittest.TestCase):
         with mock.patch.object(audioout, '_WinMMOut', fake('winmm')), \
                 mock.patch.object(audioout, '_WasapiOut', fake('wasapi')), \
                 mock.patch.object(audioout.sys, 'platform', 'win32'):
-            self.assertEqual(audioout.WaveOut(low_latency=True), 'wasapi')
+            self.assertEqual(audioout.WaveOut(low_latency=True), 'winmm')
             with mock.patch.dict(audioout.os.environ,
-                                 {'DIGIEMU_AUDIO_API': 'winmm'}):
-                self.assertEqual(audioout.WaveOut(low_latency=True), 'winmm')
-        self.assertEqual(made, ['wasapi', 'winmm'])
+                                 {'DIGIEMU_AUDIO_API': 'wasapi'}):
+                self.assertEqual(audioout.WaveOut(low_latency=True),
+                                 'wasapi')
+        self.assertEqual(made, ['winmm', 'wasapi'])
 
     def test_windows_falls_back_to_winmm(self):
         def broken(*a):
@@ -134,6 +135,8 @@ class DeviceChoiceTest(unittest.TestCase):
         with mock.patch.object(audioout, '_WinMMOut', lambda *a: 'winmm'), \
                 mock.patch.object(audioout, '_WasapiOut', broken), \
                 mock.patch.object(audioout.sys, 'platform', 'win32'), \
+                mock.patch.dict(audioout.os.environ,
+                                {'DIGIEMU_AUDIO_API': 'wasapi'}), \
                 mock.patch('builtins.print'):
             self.assertEqual(audioout.WaveOut(low_latency=True), 'winmm')
 

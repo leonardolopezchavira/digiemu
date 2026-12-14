@@ -5,7 +5,7 @@ transmit DMA moves: on Digitakt mk1, stereo pairs of big-endian 32-bit words.
 `frames_from_ssi` turns those into 16-bit little-endian stereo, and a player
 queues them to the host.
 
-`WaveOut` is Windows WASAPI (live audio) or `winmm`, macOS AudioQueue or Linux libpulse-simple
+`WaveOut` is Windows `winmm` (or WASAPI on request), macOS AudioQueue or Linux libpulse-simple
 (PulseAudio or PipeWire) through ctypes -- nothing to install. Elsewhere,
 or when no device opens, `WavFile` records the same stream to a file so the
 output can still be checked by ear afterwards.
@@ -1081,12 +1081,14 @@ class WaveOut:
     def __new__(cls, rate=48000, channels=2, buffers=16, block_ms=20,
                 low_latency=False):
         if sys.platform == 'win32':
-            # Live audio goes through WASAPI (_WasapiOut), unless
-            # DIGIEMU_AUDIO_API=winmm or it cannot open; replays stay on
-            # WinMM.
+            # WinMM by default. DIGIEMU_AUDIO_API=wasapi sends live audio
+            # through WASAPI (_WasapiOut) instead: on a Windows laptop at
+            # the edge of real time it had about 100 times the dropouts
+            # of WinMM (Digitone, 14 Dec 2026), so it stays opt-in.
+            # Replays always use WinMM.
             if (low_latency
                     and os.environ.get('DIGIEMU_AUDIO_API', '').lower()
-                    != 'winmm'):
+                    == 'wasapi'):
                 try:
                     return _WasapiOut(rate, channels, buffers, block_ms)
                 except (OSError, AttributeError, ValueError) as exc:
