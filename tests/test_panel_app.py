@@ -689,7 +689,8 @@ class MainTest(Quiet):
         self.real_panel = dtpanel.DigitaktPanel
         _FakePanel.made = []
         _FakePanel.code = 0
-        patch = mock.patch.object(dtpanel, 'DigitaktPanel', _FakePanel)
+        patch = mock.patch.object(dtpanel, '_digitakt_window',
+                                  lambda: _FakePanel)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -745,7 +746,8 @@ class MainTest(Quiet):
             Panel.emu = emu
             with self.subTest(error=error, incompatible=incompatible,
                               saved=saved), \
-                    mock.patch.object(self.dtpanel, 'DigitaktPanel', Panel):
+                    mock.patch.object(self.dtpanel, '_digitakt_window',
+                                      lambda: Panel):
                 self.assertEqual(self.main('/abs/resume.snap', '--syx',
                                            '/abs/fw.syx', '--save-on-exit',
                                            '/abs/resume.snap'), want)
@@ -1298,11 +1300,13 @@ class PanelLayoutTest(unittest.TestCase):
     Digitakt's, and a check of the module constant alone missed it."""
 
     def setUp(self):
-        from emu import device, dnpanel, dtpanel, gui
+        from emu import device, dnpanel, dt1panel, dtpanel, gui
         self.dn, self.dt, self.gui = dnpanel, dtpanel, gui
+        self.dt1 = dt1panel
         devices = os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), 'devices')
         self.windows = (
+            (dt1panel.DigitaktMk1Panel, device.load(os.path.join(devices, 'digitakt.toml'))),
             (dtpanel.DigitaktPanel, device.load(os.path.join(devices, 'digitakt.toml'))),
             (dnpanel.DigitonePanel, device.load(os.path.join(devices, 'digitone.toml'))))
 
@@ -1332,9 +1336,22 @@ class PanelLayoutTest(unittest.TestCase):
                                              y + r + 29)
         x, y, r = cls.MASTER_VOLUME
         out['master volume'] = (x - r, y - r, x + r, y + r + 17)   # + its label
-        px, py = cls.BUTTONS['PAGE'][:2]
-        for i, _led in enumerate(dev.page_leds):
-            cx, cy = px + 13 + i * 22, py - 12
+        if cls is self.dt1.DigitaktMk1Panel:
+            centres = self.dt1.page_led_centres(cls.BUTTONS['PAGE'],
+                                                len(dev.page_leds))
+            # Each page LED's name over it, TRK's small LED, QUICK MUTE.
+            for i, (cx, cy) in enumerate(centres):
+                out['page led name %d' % i] = (cx - 9, cy - 18, cx + 9, cy - 8)
+            cx, cy = self.dt1.trk_led_centre(cls.BUTTONS['TRK'])
+            out['trk led'] = (cx - 4, cy - 4, cx + 4, cy + 4)
+            x, y, w, h = cls.BUTTONS['8'][:4]
+            mid = (y + cls.BUTTONS['16'][1] + h) / 2
+            out['quick mute'] = (x + w + 8, mid - 12, x + w + 36, mid + 12)
+        else:
+            px, py = cls.BUTTONS['PAGE'][:2]
+            centres = [(px + 13 + i * 22, py - 12)
+                       for i in range(len(dev.page_leds))]
+        for i, (cx, cy) in enumerate(centres):
             out['page led %d' % i] = (cx - 5, cy - 5, cx + 5, cy + 5)
         sx, sy = cls.SCREEN_X, cls.SCREEN_Y
         out['screen'] = (sx, sy, sx + self.gui.W * cls.SCREEN_SCALE,
@@ -1380,6 +1397,43 @@ class PanelLayoutTest(unittest.TestCase):
         self.assertEqual(sorted(cls.KEY_FACES), ['FUNC', 'T1', 'T2', 'T3', 'T4'])
         self.assertEqual(len({face for face, _e, _t in cls.KEY_FACES.values()}), 5)
         self.assertNotEqual(cls.BG_C, self.dt.DigitaktPanel.BG_C)   # silver
+
+    def test_the_digitakt_mk1_window_is_flat_black_with_its_legends(self):
+        cls = self.dt1.DigitaktMk1Panel
+        self.assertTrue(issubclass(cls, self.dt.DigitaktPanel))
+        self.assertEqual(cls.PRODUCT, 'Digitakt')
+        self.assertTrue(cls.SAMPLES)
+        self.assertEqual(sorted(cls.KNOB_PUSH),
+                         sorted('ABCDEFGH') + ['LEVEL/DATA'])
+        self.assertEqual(set(cls.UNDRAWN_KEYS),
+                         set('ABCDEFGH') | {'LEVEL/DATA'})
+        # The LEVEL/DATA push is a key of the device file's, so the click
+        # on the knob reaches the firmware (code 48, on channel 6).
+        from emu import device
+        dev = device.load(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices', 'digitakt.toml'))
+        self.assertEqual(dev.labels[48], 'LEVEL/DATA')
+        self.assertEqual(dev.wire_for(48), (6, 0))
+        self.assertEqual(sorted(cls.KEY_FACES), ['FUNC'])
+        self.assertEqual(cls.BG_C, '#1e1e20')
+        for key in ('TRK PTN BANK SONG GLOBAL SAMPLE TEMPO RECORD PLAY STOP '
+                    'TRIG SRC FLTR AMP LFO YES NO UP DOWN LEFT RIGHT '
+                    'PAGE').split():
+            self.assertTrue(cls.BUTTONS[key][4], key)
+        self.assertEqual(cls.BUTTONS['RECORD'][4], (('Copy', 'func'),))
+        self.assertEqual(cls.BUTTONS['1'][4], (('KICK', 'alt'),))
+        self.assertEqual(cls.BUTTONS['16'][4], (('MIDI H', 'alt'),))
+
+    def test_digitakt_screen_is_yellow_green(self):
+        cls = self.dt1.DigitaktMk1Panel
+        pixels = self.dt.screen_pixels(cls.SCREEN_ON)
+        self.assertEqual(pixels[1], bytes((228, 243, 100)))
+        self.assertEqual(pixels[0], self.dt._PIXEL[0])            # off stays off
+        self.assertIs(self.dt.screen_pixels(None), self.dt._PIXEL)
+        self.assertIsNone(self.dn.DigitonePanel.SCREEN_ON)        # unchanged
+
+    def test_the_digitakt_opens_the_mk1_window(self):
+        self.assertIs(self.dt._digitakt_window(), self.dt1.DigitaktMk1Panel)
 
     def test_it_is_its_own_product_with_no_sample_loader(self):
         cls = self.dn.DigitonePanel

@@ -202,7 +202,9 @@ RPC entry hook points the firmware at the whole message, copied to a
 scratch page. Elektron Transfer on macOS finds both Models, lists them,
 backs up and loads projects, sounds and samples, and copies folders. The
 Digitone has the same port on OS 1.44
-([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)).
+([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)), and the
+Digitakt on OS 1.53
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
 Check the path without any MIDI ports, on a firmware folder:
 

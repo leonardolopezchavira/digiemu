@@ -121,6 +121,12 @@ page_leds = [43, 42, 41, 40]
 43 = [5, 5]   # encoder D push
 42 = [5, 6]   # encoder C push
 47 = [5, 7]   # encoder H push
+# The LEVEL/DATA push: the panel MCU's seventh channel, bit 0. Measured
+# 2026-12-13: the firmware reports control code 48 for it (one past the
+# panel-test table's 48 entries, like every push here sits one past its
+# table entry), and in the SETTINGS list it enters the highlighted item,
+# exactly as YES does. Bits 1..7 of channel 6 report no real control.
+48 = [6, 0]   # LEVEL/DATA push
 
 # --- layout: how the controls are arranged on the faceplate ----------------
 
@@ -177,9 +183,9 @@ codes = [4, 5, 7, 8]
 layout = "row"
 
 [[panel.group]]
-name = "encoder_push"   # A..H
+name = "encoder_push"   # A..H, LEVEL/DATA
 kind = "button"
-codes = [40, 41, 42, 43, 44, 45, 46, 47]
+codes = [40, 41, 42, 43, 44, 45, 46, 47, 48]
 layout = "grid"
 columns = 4
 
@@ -227,7 +233,7 @@ columns = 4
 # The encoder push switches. The firmware's panel-test table lists them
 # one code early (39 = "A"), and 39 is trig 16, so knob A had no button
 # and B..H sat under the wrong knobs. Measured: 40..47 are the eight
-# pushes A..H on channel 5; the LEVEL/DATA push is not one of them.
+# pushes A..H on channel 5; the LEVEL/DATA push is 48, on channel 6.
 40 = "A"
 41 = "B"
 42 = "C"
@@ -236,6 +242,7 @@ columns = 4
 45 = "F"
 46 = "G"
 47 = "H"
+48 = "LEVEL/DATA"   # the knob's push; see [panel.exceptions]
 
 # The sixteen trig keys. 24..31 draw the audio SRC page, 32..39
 # the MIDI track page ("MID E", CHAN/BANK/SBNK/PROG) -- tracks
@@ -362,3 +369,18 @@ unblocks_frame_sem = false
 # emulated time rises to 42% of real and the firmware's main loop runs 3.4x
 # as often over the same instruction budget.
 post_intro_ips = 4680000
+
+# The USB MIDI port, for Elektron Transfer (emu/usbrpc.py), as on the
+# Digitone (see digitone.toml): the file protocol's RPC entry, which takes
+# requests from USB only, and the USB writer, found on 1.53 by matching the
+# Model:Cycles 1.13 and Digitone 1.44 routines' code (each pattern matches
+# once in the image, the first 32 bytes byte for byte). MAIN OS 1.53 keeps
+# its release header at 0x421ed5a8, read from flash offset 0x80000
+# (0x400e8954, the same routine as the Digitone's 0x400fbb6c), with its
+# "loaded" flag the longword before it.
+[[usb]]
+sha256 = "9bdd44bb6102fb25c143cfab97bc92b7a89c463f795d3112dce89771e29bcc92"
+rpc_entry = 0x400d484c
+usb_send = 0x400d6e1e
+port_name = "Elektron Digitakt"
+release_header = 0x421ed5a8

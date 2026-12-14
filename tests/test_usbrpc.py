@@ -17,6 +17,7 @@ CYCLES_113 = '44fe586269631a0ca7da25a3383fc6733c314809505fc3cc52f1e0ed9800640c'
 SAMPLES_113 = 'e11859b68deb7e5e3fe86ab32581212093849c4be5d3950add011eac398a2ce8'
 DIGITONE_144 = 'd4f200d04484333d82822db7744e6484d0def8f2db8ddf55ee2b780cc13c9659'
 DIGITONE_143 = 'c5a54cc05b921f2e4bd814834c5365c2a5aa01d7772a9a2961fac1c3095bf9aa'
+DIGITAKT_153 = '9bdd44bb6102fb25c143cfab97bc92b7a89c463f795d3112dce89771e29bcc92'
 
 
 def machine():
@@ -169,6 +170,14 @@ class FramingTest(unittest.TestCase):
             + bytes(range(0x50, 0x5f)) + b'Digitone\x00'
         self.assertEqual(usbrpc.describe_ping(digitone),
                          "device id 20, 22 opcodes, name 'Digitone'")
+        # The Digitakt 1.53: one byte too, and the sample file system's
+        # opcodes (0x10-0x46) besides the data ones (its real reply, from
+        # the headless self-test).
+        digitakt = head + bytes.fromhex(
+            '0c2c0102030504060709505251101311122021222328303132364041424617'
+            '181929535455565758595a5b5c5d5e') + b'Digitakt\x00'
+        self.assertEqual(usbrpc.describe_ping(digitakt),
+                         "device id 12, 44 opcodes, name 'Digitakt'")
 
     def test_not_the_protocol(self):
         self.assertIsNone(usbrpc.response(b'\xf0\x7e\x00\x06\x01\xf7'))
@@ -213,6 +222,31 @@ class DeviceFileTest(unittest.TestCase):
         # Only the firmware the addresses were found on gets the port.
         self.assertIsNone(usbrpc.config_for(dn, DIGITONE_143))
         self.assertIsNone(usbrpc.config_for(dn, CYCLES_113))
+
+    def test_the_digitakt_1_53_has_a_usb_port(self):
+        here = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices')
+        dt = device.load(os.path.join(here, 'digitakt.toml'))
+        cfg = usbrpc.config_for(dt, DIGITAKT_153)
+        self.assertEqual((cfg['rpc_entry'], cfg['usb_send'],
+                          cfg['release_header'], cfg['port_name']),
+                         (0x400d484c, 0x400d6e1e, 0x421ed5a8,
+                          'Elektron Digitakt'))
+        self.assertIsNone(usbrpc.config_for(dt, DIGITONE_144))
+        self.assertIsNone(usbrpc.config_for(dt, CYCLES_113))
+
+    def test_the_scratch_page_is_outside_the_digitakt_s_memory(self):
+        # The big-message page must not alias the Digitakt's 128 MB of DDR
+        # (0x40000000-0x47FFFFFF) or the pages mapped above it up to 0x4FFFFFFF
+        # (measured on a 1.53 session; the next is 0x80000000).
+        here = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'devices')
+        dt = device.load(os.path.join(here, 'digitakt.toml'))
+        self.assertGreaterEqual(usbrpc.SCRATCH, 0x50000000)
+        self.assertLess(usbrpc.SCRATCH + usbrpc.SCRATCH_SIZE, 0x80000000)
+        self.assertEqual(dt.ddr_bytes, 128 << 20)
+        self.assertLessEqual(0x40000000 + dt.ddr_bytes,
+                             usbrpc.SCRATCH)
 
 
 if __name__ == '__main__':

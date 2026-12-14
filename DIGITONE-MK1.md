@@ -263,7 +263,8 @@ uv run python -m emu.usbrpc --ping "Elektron Digitone"
 ```
 
 The same two patterns also match once each in the Digitakt mk1 1.53 image
-(0x400d484c and 0x400d6e1e), not yet tried or enabled.
+(0x400d484c and 0x400d6e1e), which now has the port too
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
 ## Known limits
 
