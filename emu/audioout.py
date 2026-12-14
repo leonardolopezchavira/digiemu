@@ -25,6 +25,7 @@ import struct
 import sys
 import threading
 import time
+import uuid
 import wave
 
 WAVE_MAPPER = 0xFFFFFFFF
@@ -233,7 +234,6 @@ class _Guid(ctypes.Structure):
 
     @classmethod
     def of(cls, text):
-        import uuid
         g = cls()
         ctypes.memmove(g.raw, uuid.UUID(text).bytes_le, 16)
         return g

@@ -115,7 +115,13 @@ try {
     if ($LASTEXITCODE -ne 0) { Fail "patch failed: $($p.Path)" }
   }
   $toolset = @()
-  if ($Compiler -eq 'clangcl') { $toolset = @('-T', 'ClangCL') }
+  if ($Compiler -eq 'clangcl') {
+    # -O3 on top of the Release /O2, for the CPUs Windows 11 needs
+    # (x86-64-v2: SSE4.2 and POPCNT). The JIT picks its own host
+    # instructions at run time either way.
+    $toolset = @('-T', 'ClangCL',
+      '-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /clang:-O3 /clang:-march=x86-64-v2')
+  }
   & $cmake -S "$work\src" -B "$work\build" -G 'Visual Studio 17 2022' -A x64 @toolset `
     -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=m68k -DUNICORN_BUILD_TESTS=OFF
   if ($LASTEXITCODE -ne 0) { Fail 'cmake configure failed' }

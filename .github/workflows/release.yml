@@ -76,10 +76,11 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # The release interpreter: v0.1.0 was built on 3.11.
+      # The release interpreter: v0.1.0 to v0.5.0 were built on 3.11; 3.12
+      # runs the emulator's Python side (hooks, pacing, audio) a little faster.
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Version (a tag must match APP_VERSION)
         id: version

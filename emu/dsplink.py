@@ -284,6 +284,7 @@ class DspCpu(_MainSide):
         self.renders = 0
         self.dsp_instructions = 0
         self.wall = 0.0             # host seconds spent running the DSP
+        self.waited = 0.0           # host seconds other threads waited for it
         self.edges = 0              # PG2 edges not yet turned into pulses
         self._budget = None
         # threaded: renders run on a thread of their own, alongside the
@@ -399,8 +400,11 @@ class DspCpu(_MainSide):
                         # read a half-rendered block whenever the render
                         # ran late: a phase jump at a 32-sample edge, heard
                         # as crackle.
-                        while self._busy:
-                            self._job.wait()
+                        if self._busy:
+                            t_wait = _clock()
+                            while self._busy:
+                                self._job.wait()
+                            self.waited += _clock() - t_wait
                         if self.dsp is not None and self.irqs:
                             self.irqs = 0
                             self._busy = True
@@ -552,8 +556,11 @@ class DspCpu(_MainSide):
         # into one render -- a skipped block, from nothing but the host's
         # thread wake-up time (the DSP takes each edge within microseconds).
         with self._job:
-            while self._busy:
-                self._job.wait()
+            if self._busy:
+                t_wait = _clock()
+                while self._busy:
+                    self._job.wait()
+                self.waited += _clock() - t_wait
             if self.dsp is None or not self.irqs:
                 return False
             self.irqs = 0
@@ -629,8 +636,11 @@ class DspCpu(_MainSide):
                 self.prestarted = True
                 self.fired['early'] += 1
             if self.threaded:
-                while self._busy:
-                    self._job.wait()
+                if self._busy:
+                    t_wait = _clock()
+                    while self._busy:
+                        self._job.wait()
+                    self.waited += _clock() - t_wait
                 self._busy = True
                 self._job.notify_all()
                 return
@@ -640,8 +650,11 @@ class DspCpu(_MainSide):
         """Wait for a render in flight to finish (before a snapshot, a
         reset or teardown touches the DSP's engine)."""
         with self._job:
-            while self._busy:
-                self._job.wait()
+            if self._busy:
+                t_wait = _clock()
+                while self._busy:
+                    self._job.wait()
+                self.waited += _clock() - t_wait
 
     def close(self):
         """Stop the render thread. Safe to repeat."""

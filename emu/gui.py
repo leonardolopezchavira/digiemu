@@ -862,6 +862,8 @@ class Emulator(threading.Thread):
                 if dsp is not None and self.audio_live:
                     dsp.start_thread()
                     dsp.attach_dma(ev['edma_sw_bank'])
+                    self._dsp_stats = [dsp, time.time(), dsp.wall,
+                                       dsp.waited]
             else:
                 self.audio_live = False
             if self.midi_out is not None:
@@ -1778,6 +1780,26 @@ class Emulator(threading.Thread):
                  s['source'], s['panel_lit'] if s['source'] == 'panel'
                  else s['px'], s['wall_ips'] / 1e6, 100.0 * s['real'],
                  note), flush=True)
+        self._report_dsp()
+
+    def _report_dsp(self):
+        """The Digitone's two threads since the last report: how busy the
+        DSP's render thread was, and how long the emulator thread waited
+        for it (the main CPU cannot move on until a render is done). A busy
+        DSP thread and a long wait mean the DSP is the bottleneck; a short
+        wait means the main CPU is."""
+        st = getattr(self, '_dsp_stats', None)
+        if not st:
+            return
+        dsp, t0, wall0, waited0 = st
+        now = time.time()
+        span = now - t0
+        if span <= 0:
+            return
+        print('[gui] dsp thread busy %.0f%%, emulator thread waited %.0f%%'
+              % (100.0 * (dsp.wall - wall0) / span,
+                 100.0 * (dsp.waited - waited0) / span), flush=True)
+        st[1:] = [now, dsp.wall, dsp.waited]
 
 
 class Controls(tk.Frame):
