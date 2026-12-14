@@ -37,6 +37,13 @@ class WindowsPriorityTest(unittest.TestCase):
             [macactivity.THREAD_PRIORITY_ABOVE_NORMAL,
              macactivity.THREAD_PRIORITY_HIGHEST])
 
+    def test_windows_stays_awake_during_live_audio(self):
+        with mock.patch.object(macactivity.sys, 'platform', 'win32'), \
+                mock.patch.object(macactivity, '_win_stay_awake',
+                                  return_value=1) as awake:
+            self.assertEqual(macactivity.begin(), 1)
+        awake.assert_called_once_with()
+
     def test_the_switch_turns_it_off(self):
         with mock.patch.dict(macactivity.os.environ,
                              {'DIGIEMU_WIN_PRIORITY': '0'}):
