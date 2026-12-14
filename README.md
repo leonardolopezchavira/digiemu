@@ -214,7 +214,7 @@ cycle removes this damage.
 
 ### Installer and launchers for macOS
 
-For the installation, refer to [Installation on a Mac](#installation-on-a-mac).
+For the installation, refer to [Installation from the source](#installation-from-the-source).
 The launchers are in `tools/macos`:
 
 - **Open Model Cycles**
@@ -270,6 +270,32 @@ variables before you open a window:
 
 ## Installation on a Mac
 
+### Installation from the .dmg file
+
+You need a Mac with Apple silicon (M1 or newer) and your `.syx` files. Do
+these steps:
+
+1. Open [Releases](https://github.com/leonardolopezchavira/digiemu/releases)
+   and download **digiemu-macos-arm64-0.5.0.dmg** (or a newer version).
+2. Open the .dmg file and drag **digiemu** to **Applications**.
+3. Open **digiemu** in Applications.
+4. If macOS cannot verify the app, open **System Settings > Privacy &
+   Security**. Scroll down and click **Open Anyway** next to "digiemu".
+   Then confirm. You do this step one time only.
+5. Click **Add firmware** and select a `.syx` file. The setup takes
+   approximately one minute for each firmware file.
+6. Click **Play**.
+
+**NOTE:** We do not have an Apple Developer ID. Thus Apple does not notarize
+the app, and macOS shows the warning in step 4.
+
+The app keeps the firmware folders, the sessions and the logs in
+`~/Library/Application Support/digiemu`. When you replace the app with a
+newer version, these files stay. The upstream digiemu app uses the same
+folder.
+
+### Installation from the source
+
 You need these items:
 
 - A Mac with Apple silicon (M1 or newer)
@@ -277,8 +303,8 @@ You need these items:
 - Approximately 3 GB of free disk space
 - Your `.syx` files
 
-This fork has no release package. The upstream downloads do not have these
-changes. Thus you must install from the source, as follows:
+With this procedure, you also get the launchers in `tools/macos`. Do these
+steps:
 
 1. On this page, click **Code > Download ZIP**.
 2. Open the ZIP file in Downloads.
