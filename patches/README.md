@@ -40,33 +40,45 @@ took 11.3 s of wall time instead of 1.26 s (WSL, 2026-09-23). The speed patch
 is optional in the same way: without it the audio and CPU state are the same
 byte for byte, at about two thirds of the speed. The seventh is a correctness
 fix for aarch64 hosts (Apple silicon, Linux on Arm) and changes nothing on
-others. The eighth is speed again, and optional: it folds one periodic
-interrupt (the Models' PIT3, about 5,900 ticks a second) into the native
-block budget, so its ticks take no step boundary and no Python call
-(`emu/native.py`, `Pits.use_native`). On the Model:Cycles window it took a
-free-running M1 from 111% to 131% of real time (2026-12-07). The ninth is
-speed too, and optional: the generated code counts that budget and timer
-itself, a load, a store and a branch per block, and calls out only when the
-count runs out or an exit is requested, instead of two native calls per
-block (`native.inline_available`; `DIGIEMU_INLINE_BUDGET=0` turns it off).
-State is the same block for block (tests/test_native_timer.py). It took the
-same M1 from 127% to 148% of real time (2026-12-08). The tenth is speed
-too, and optional: it answers the Model:Cycles' and Model:Samples' front
-panel scan (the key/encoder columns and LED rows at 0x8C000002, the pad ADC
-and PIT1's PCSR, about 30 accesses a scan frame and 15,000 a second) without
-a Python hook per access. Python keeps the input queues and is called back
-only at a frame start while input waits (`emu/modelboard.py`,
-`NativeModelPanel`; `DIGIEMU_NATIVE_PANEL=0` turns it off). What the guest
-reads is the same frame for frame (tests/test_native_panel.py). It took a
-free-running M1 from 1.526x to 1.563x of real time (2026-12-08). The
-eleventh is speed too, and optional: it counts the firmware's idle spins
-(`bra.s *`, `emu/longrun.py`'s do_halt) natively, with the same fast-idle
-credit to the block budget and the same vector-32 kick every `idle_yield`
-spins; Python is called only for a kick or a queued UART8 transmit
-completion (`_native_idle`; `DIGIEMU_NATIVE_IDLE=0` turns it off). The
-budget, timer, kicks and registers are the same step for step
-(tests/test_native_idle.py). The twelfth is speed too, and optional: see
-[What the inline EMAC patch changes](#what-the-inline-emac-patch-changes).
+others.
+
+The patches from the eighth to the twelfth come from this fork. Their
+descriptions below are in ASD-STE100 (Simplified Technical English). Each
+patch is optional and makes the emulator faster:
+
+- **Eighth (native timer):** This patch puts one periodic interrupt into the
+  native block budget. On the Models, this is PIT3, at approximately 5,900
+  ticks a second. The ticks do not need a step boundary or a Python call
+  (`emu/native.py`, `Pits.use_native`). On the Model:Cycles window, the
+  maximum speed on an M1 increased from 111% to 131% of real time
+  (2026-12-07).
+- **Ninth (inline budget):** The generated code counts the budget and the
+  timer. Each block adds a load, a store and a branch. The code calls out
+  only when the count is zero or when an exit is necessary. Before, each
+  block made two native calls (`native.inline_available`). To stop this, set
+  `DIGIEMU_INLINE_BUDGET=0`. The state is the same block for block
+  (tests/test_native_timer.py). The speed on the same M1 increased from
+  127% to 148% of real time (2026-12-08).
+- **Tenth (native panel):** This patch replies to the front panel scan of
+  the Model:Cycles and the Model:Samples without a Python hook for each
+  access. The scan reads the key and encoder columns and the LED rows at
+  0x8C000002, the pad ADC and the PCSR of PIT1. This is approximately 30
+  accesses for each scan frame, and 15,000 accesses a second. Python keeps
+  the input queues. The patch calls Python only at the start of a frame,
+  when input is in the queue (`emu/modelboard.py`, `NativeModelPanel`). To
+  stop this, set `DIGIEMU_NATIVE_PANEL=0`. The data that the firmware reads
+  is the same frame for frame (tests/test_native_panel.py). The speed on an
+  M1 increased from 1.526 to 1.563 times real time (2026-12-08).
+- **Eleventh (native idle):** This patch counts the idle loops of the
+  firmware (`bra.s *`, do_halt in `emu/longrun.py`) in native code. It gives
+  the same fast-idle credit to the block budget. It also gives the same
+  vector-32 kick after each `idle_yield` loops. The patch calls Python only
+  for a kick, or for a UART8 transmit completion in the queue
+  (`_native_idle`). To stop this, set `DIGIEMU_NATIVE_IDLE=0`. The budget,
+  the timer, the kicks and the registers are the same step for step
+  (tests/test_native_idle.py).
+- **Twelfth (inline EMAC):** Refer to
+  [What the inline EMAC patch changes](#what-the-inline-emac-patch-changes).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are
@@ -214,46 +226,65 @@ five-patch library at 2.76x to 2.83x real time instead of 1.82x to 1.97x
 
 ## What the inline EMAC patch changes
 
-A sampling profile of the Digitone's DSP render (section 7 on the second
-engine, emu/dsplink.py) put about 85% of the time inside three EMAC helpers:
-`mac_fused`, `get_macf` and `mac_set_flags`. A render runs about 105,000
-instructions, some 42,000 of them EMAC, and each was a helper call with every
-live TCG global written back and reloaded around it.
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
 
-- In fractional mode a single-accumulator MAC or MSAC (with or without
-  load), `move.l ACCn,Rx` and `movclr.l ACCn,Rx`, and the flags after a
-  `move.l <ea>,ACCn`, are generated code: the multiply, rounding, accumulate,
-  48-bit saturation, PAVn, and the V, Z, N and EV flags, as
-  `mac_fused`, `get_macf` and `mac_set_flags` compute them. MACSR's R/T,
-  F/I, S/U and OMC are part of every translation block's flags
-  (`cpu_get_tb_cpu_state`, `TB_FLAGS_MACSR`), and a write to MACSR ends the
-  block, so the code is specialised on them at translate time and needs no
-  run-time test of the mode. Integer modes, dual accumulates and
-  `move.l ACCy,ACCx` keep the helpers. `DIGIEMU_EMAC_INLINE=0` in the
-  environment (read once per process) keeps the helpers everywhere.
-- `uc_digikit_inline_budget` (the ninth patch) entered through `UC_INIT`,
-  which saves the Apple silicon JIT write-protect state, and never restored
-  it. An engine whose budget was switched on from one thread then carried
-  that thread's state, and its first `uc_emu_start` on another thread ran
-  its code unexecutable and died with SIGBUS. The main CPU never moves
-  threads, so only the Digitone's DSP render thread met it. Every return now
-  restores the state, and `uc_digikit_inline_thread_safe()` returns 1, so
-  emu/native.py (`inline_thread_safe`) gives the DSP the inline budget only
-  on a library with the fix (`DIGIEMU_DSP_INLINE=0` turns it off).
+We made a sampling profile of the DSP render of the Digitone (section 7 on
+the second engine, emu/dsplink.py). Approximately 85% of the time was in
+three EMAC helpers: `mac_fused`, `get_macf` and `mac_set_flags`. A render
+runs approximately 105,000 instructions, and 42,000 of them are EMAC
+instructions. Each EMAC instruction was a helper call. Around each call,
+the code wrote back all of the live TCG globals and then loaded them again.
 
-It is exact. On the Digitone OS 1.44 factory pattern, 2,000 DSP renders from
-the same saved state left the shared RAM, the registers and all of the DSP's
-memory byte-identical with and without it, and 80,000 random EMAC programs
-(every MACSR mode, sticky PAV bits, word and long operands, upper and lower
-halves, scale factors, MAC and MSAC on all four accumulators, then the
-accumulator, its extension bytes and MACSR read back) matched the helpers
-exactly. `tests/test_unicorn_emac_inline.py` runs 6,000 of them in two
-processes, with and without the switch; `tests/test_dsplink_speed.py` runs
-the DSP on the render thread with the inline budget. One render on an M1
-went from 408 to 132 us, and the Digitone window's unpaced capacity from
-1.11x to 2.19x real time, the main CPU now waiting on the DSP 2% of the time
-instead of 13%. The Model:Cycles, whose firmware also runs EMAC, went from
-1.63x to 3.18x (2026-12-09).
+This patch makes these changes:
+
+- **Generated code for EMAC:** In fractional mode, these instructions are
+  now generated code:
+  - A MAC or MSAC on one accumulator, with or without a load
+  - `move.l ACCn,Rx` and `movclr.l ACCn,Rx`
+  - The flags after a `move.l <ea>,ACCn`
+
+  The generated code calculates the same values as `mac_fused`, `get_macf`
+  and `mac_set_flags`: the multiply, the rounding, the accumulate, the
+  48-bit saturation, PAVn, and the V, Z, N and EV flags. The R/T, F/I, S/U
+  and OMC bits of MACSR are part of the flags of each translation block
+  (`cpu_get_tb_cpu_state`, `TB_FLAGS_MACSR`). A write to MACSR ends the
+  block. Thus the code knows the mode when it is translated, and it does not
+  examine the mode when it runs. The integer modes, the dual accumulates and
+  `move.l ACCy,ACCx` continue to use the helpers. To use the helpers for
+  all instructions, set `DIGIEMU_EMAC_INLINE=0`. The process reads this
+  variable one time.
+- **A repair to the ninth patch:** `uc_digikit_inline_budget` started
+  through `UC_INIT`. `UC_INIT` saves the JIT write-protect state of Apple
+  silicon, but the function did not restore that state. Thus an engine kept
+  the state of the thread that switched on its budget. On a different
+  thread, its first `uc_emu_start` could not run its code, and the process
+  stopped with SIGBUS. The main CPU always stays on one thread. Thus only
+  the DSP render thread of the Digitone had this problem. Now each return
+  restores the state, and `uc_digikit_inline_thread_safe()` returns 1. Thus
+  emu/native.py (`inline_thread_safe`) gives the inline budget to the DSP
+  only with a library that has the repair. To stop the inline budget on
+  the DSP, set `DIGIEMU_DSP_INLINE=0`.
+
+The results are exact:
+
+- On the factory pattern of the Digitone OS 1.44, we ran 2,000 DSP renders
+  from the same saved state. The shared RAM, the registers and all of the
+  DSP memory were the same byte for byte, with and without the patch.
+- We ran 80,000 random EMAC programs, with all MACSR modes, sticky PAV
+  bits, word and long operands, upper and lower halves, scale factors, and
+  MAC and MSAC on all four accumulators. We then read back the
+  accumulator, its extension bytes and MACSR. All results were the same as
+  with the helpers.
+- `tests/test_unicorn_emac_inline.py` runs 6,000 of these programs in two
+  processes, with and without the switch.
+- `tests/test_dsplink_speed.py` runs the DSP on the render thread with the
+  inline budget.
+
+On an M1, one render decreased from 408 to 132 us. The maximum speed of the
+Digitone window increased from 1.11 to 2.19 times real time. The main CPU
+now waits for the DSP for 2% of the time, not 13%. The firmware of the
+Model:Cycles also uses EMAC. Its speed increased from 1.63 to 3.18 times
+real time (2026-12-09).
 
 ## What the aarch64 patch fixes
 

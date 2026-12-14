@@ -184,41 +184,79 @@ against its stock build.
 
 ## The USB MIDI port (Transfer and Elektroid)
 
-The Model:Cycles 1.13 window opens a second pair of virtual MIDI ports named
-**Elektron Model:Cycles**, standing in for the hardware's USB port
-(`emu/usbrpc.py`, `[[usb]]` in `devices/model-cycles.toml`). What a tool
-sends there goes into the DIN receive ring in 512-byte chunks 5 ms apart;
-a hook at the file protocol's RPC entry (0x40080880) relabels DIN as USB,
-which is the only interface it accepts requests from, and a hook on the USB
-writer (0x400828fe) sends the firmware's replies back out of the port. The
-same two hooks restored 39 projects and 633 sounds from Transfer backups.
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
 
-The Model:Samples 1.13 window does the same as **Elektron Model:Samples**
-(`[[usb]]` in `devices/model-samples.toml`: RPC entry 0x4007f8e0, USB
-writer 0x4008194a, release header 0x40dadf00, found by aligning its code
-with the Cycles'). A message bigger than the DIN path holds (Transfer
-writes samples in 32 KB blocks) goes in as a 256-byte stand-in, and the
-RPC entry hook points the firmware at the whole message, copied to a
-scratch page. Elektron Transfer on macOS finds both Models, lists them,
-backs up and loads projects, sounds and samples, and copies folders. The
-Digitone has the same port on OS 1.44
-([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)), and the
-Digitakt on OS 1.53
+The Model:Cycles 1.13 window opens a second pair of virtual MIDI ports. The
+name of these ports is **Elektron Model:Cycles**. They are a replacement for
+the USB port of the hardware (`emu/usbrpc.py`, `[[usb]]` in
+`devices/model-cycles.toml`).
+
+The window puts the data from a tool into the DIN receive ring. It sends
+the data in 512-byte chunks, with 5 ms between the chunks. Two hooks then
+operate:
+
+- **A hook at the RPC entry of the file protocol (0x40080880):** This hook
+  changes the interface from DIN to USB. The file protocol accepts requests
+  only from USB.
+- **A hook on the USB writer (0x400828fe):** This hook sends the replies of
+  the firmware out of the port.
+
+We used the same two hooks to restore 39 projects and 633 sounds from
+Transfer backups.
+
+The Model:Samples 1.13 window opens the same port, with the name **Elektron
+Model:Samples**. The `[[usb]]` table in `devices/model-samples.toml` gives
+these addresses:
+
+- RPC entry: 0x4007f8e0
+- USB writer: 0x4008194a
+- Release header: 0x40dadf00
+
+We found these addresses when we aligned the code of the Model:Samples with
+the code of the Model:Cycles.
+
+Transfer writes samples in blocks of 32 KB. These messages are too large for
+the DIN path. Thus the window sends a stand-in of 256 bytes and copies the
+full message to a scratch page. Then the RPC entry hook gives the full
+message to the firmware.
+
+Elektron Transfer on macOS finds the two Models and lists their contents. It
+backs up and loads projects, sounds and samples, and it copies folders. The
+Digitone on OS 1.44 has the same port
+([DIGITONE-MK1.md](DIGITONE-MK1.md#the-usb-midi-port-transfer)). The
+Digitakt on OS 1.53 also has the port
 ([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
-Check the path without any MIDI ports, on a firmware folder:
+To examine the path without MIDI ports, use this command on a firmware
+folder:
 
 ```sh
 uv run python -m emu.usbrpc --selftest "$HOME/Library/Application Support/digiemu/firmware/mc-1.13-44fe5862"
 ```
 
-and, with the window running, through the virtual port as a tool would:
+To examine the virtual port when the window is open, use this command:
 
 ```sh
 uv run python -m emu.usbrpc --ping "Model:Cycles"
 ```
 
-Transfer accepts the virtual port on macOS. Still open: whether Elektroid
-on Linux lists virtual ALSA ports. `DIGIEMU_USB_LOG=1` prints one line per
-message each way. `DIGIEMU_USB=0` leaves
-the port closed.
+Transfer on macOS accepts the virtual port. We do not know if Elektroid on
+Linux shows virtual ALSA ports.
+
+- To record each message in the two directions, set `DIGIEMU_USB_LOG=1`.
+- To keep the port closed, set `DIGIEMU_USB=0`.
+
+## First-time setup boots twice
+
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+During the first setup, the setup procedure starts the machine two times, as
+on the Digitakt. The second start uses the completed +Drive, as after a
+power cycle. The setup procedure saves the session from the second start.
+
+On the Digitakt, the factory install puts too much data into a heap buffer
+([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-first-boots-heap-overrun)). On the
+Models, the second start is correct. We did not look for this problem on the
+Models.
+
+To start the machine only one time, set `DIGIEMU_FIRST_BOOT_REBOOT=0`.
