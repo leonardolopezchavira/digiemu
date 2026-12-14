@@ -1,5 +1,6 @@
-"""emu/macactivity.py: the thread priorities change nothing off a Mac, and
-on one the real-time policy takes in a thread of our own."""
+"""emu/macactivity.py: the thread priorities change nothing off a Mac and
+Windows, on a Mac the real-time policy takes in a thread of our own, and on
+Windows the thread priority goes up."""
 import sys
 import threading
 import unittest
@@ -16,6 +17,34 @@ class RealtimeThreadTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
     def test_a_thread_of_our_own_becomes_real_time(self):
+        took = []
+        t = threading.Thread(target=lambda: took.append(
+            macactivity.realtime_thread()))
+        t.start()
+        t.join()
+        self.assertEqual(took, [True])
+
+
+class WindowsPriorityTest(unittest.TestCase):
+    def test_windows_raises_the_thread_priority(self):
+        with mock.patch.object(macactivity.sys, 'platform', 'win32'), \
+                mock.patch.object(macactivity, '_win_thread_priority',
+                                  return_value=True) as set_priority:
+            self.assertTrue(macactivity.interactive_thread())
+            self.assertTrue(macactivity.realtime_thread())
+        self.assertEqual(
+            [c.args[0] for c in set_priority.call_args_list],
+            [macactivity.THREAD_PRIORITY_ABOVE_NORMAL,
+             macactivity.THREAD_PRIORITY_HIGHEST])
+
+    def test_the_switch_turns_it_off(self):
+        with mock.patch.dict(macactivity.os.environ,
+                             {'DIGIEMU_WIN_PRIORITY': '0'}):
+            self.assertFalse(macactivity._win_thread_priority(
+                macactivity.THREAD_PRIORITY_HIGHEST))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+    def test_a_thread_of_our_own_gets_a_higher_priority(self):
         took = []
         t = threading.Thread(target=lambda: took.append(
             macactivity.realtime_thread()))

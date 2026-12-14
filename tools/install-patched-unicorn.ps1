@@ -2,10 +2,15 @@
 # CCR-sync, EMAC MAC-with-load and EMAC fractional/signed-integer mode fixes,
 # the fast-memory path, the digikit accelerators and speed options, and the
 # aarch64 host's constant-subtraction fix (see patches/README.md) from
-# official Unicorn 2.1.4 with the MSVC toolchain, and
+# official Unicorn 2.1.4 with Visual Studio 2022, and
 # drop unicorn.dll into the project venv.
 #
-#     powershell -ExecutionPolicy Bypass -File tools\install-patched-unicorn.ps1 [-DryRun] [-Source PATH]
+#     powershell -ExecutionPolicy Bypass -File tools\install-patched-unicorn.ps1 [-DryRun] [-Source PATH] [-Compiler clangcl|msvc]
+#
+# -Compiler picks the C compiler. clangcl (the default) is Visual Studio's
+# clang-cl (the "C++ Clang tools for Windows" component), as the Mac build
+# uses clang. msvc is Microsoft's own cl.exe, which the builds before 0.5.1
+# used. The DLL is the same apart from speed.
 #
 # -Source clones from a local Unicorn repository instead of GitHub (it must
 # hold tag 2.1.4 at the pinned commit), so a rebuild needs no download.
@@ -14,7 +19,8 @@
 # used when none is on PATH), and a venv with unicorn==2.1.4 (pip restores the
 # stock wheel, which emu.unicorn_compat rejects).
 [CmdletBinding()]
-param([switch]$DryRun, [string]$Source = 'https://github.com/unicorn-engine/unicorn.git')
+param([switch]$DryRun, [string]$Source = 'https://github.com/unicorn-engine/unicorn.git',
+      [ValidateSet('clangcl', 'msvc')][string]$Compiler = 'clangcl')
 
 # Native tools write warnings to stderr; explicit exit-code checks below, not
 # PowerShell's error stream, decide whether a step failed.
@@ -91,6 +97,7 @@ if ($DryRun) {
   "dry-run: cmake=$cmake"
   "dry-run: vs=$vsroot"
   "dry-run: source=$Source"
+  "dry-run: compiler=$Compiler"
   exit 0
 }
 
@@ -107,7 +114,9 @@ try {
     git -C "$work\src" apply $p.Path
     if ($LASTEXITCODE -ne 0) { Fail "patch failed: $($p.Path)" }
   }
-  & $cmake -S "$work\src" -B "$work\build" -G 'Visual Studio 17 2022' -A x64 `
+  $toolset = @()
+  if ($Compiler -eq 'clangcl') { $toolset = @('-T', 'ClangCL') }
+  & $cmake -S "$work\src" -B "$work\build" -G 'Visual Studio 17 2022' -A x64 @toolset `
     -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=m68k -DUNICORN_BUILD_TESTS=OFF
   if ($LASTEXITCODE -ne 0) { Fail 'cmake configure failed' }
   & $cmake --build "$work\build" --config Release --target unicorn
@@ -122,6 +131,7 @@ try {
   Move-Item -Force $tmp $target
 
   "unicorn commit=$commit"
+  "compiler=$Compiler"
   foreach ($p in $patches) { "patch=$(Split-Path -Leaf $p.Path) sha256=$($p.Sha)" }
   "library=$target"
   "library_sha256=$((Get-FileHash $target -Algorithm SHA256).Hash.ToLower())"
