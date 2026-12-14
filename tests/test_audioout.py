@@ -114,6 +114,45 @@ class DeviceChoiceTest(unittest.TestCase):
                                 ('audioqueue', (44100, 2, 16, 20, False)),
                                 ('pulse', (44100, 2, 16, 20))])
 
+    def test_windows_live_audio_uses_wasapi(self):
+        made = []
+
+        def fake(name):
+            return lambda *a: made.append(name) or name
+        with mock.patch.object(audioout, '_WinMMOut', fake('winmm')), \
+                mock.patch.object(audioout, '_WasapiOut', fake('wasapi')), \
+                mock.patch.object(audioout.sys, 'platform', 'win32'):
+            self.assertEqual(audioout.WaveOut(low_latency=True), 'wasapi')
+            with mock.patch.dict(audioout.os.environ,
+                                 {'DIGIEMU_AUDIO_API': 'winmm'}):
+                self.assertEqual(audioout.WaveOut(low_latency=True), 'winmm')
+        self.assertEqual(made, ['wasapi', 'winmm'])
+
+    def test_windows_falls_back_to_winmm(self):
+        def broken(*a):
+            raise OSError('no endpoint')
+        with mock.patch.object(audioout, '_WinMMOut', lambda *a: 'winmm'), \
+                mock.patch.object(audioout, '_WasapiOut', broken), \
+                mock.patch.object(audioout.sys, 'platform', 'win32'), \
+                mock.patch('builtins.print'):
+            self.assertEqual(audioout.WaveOut(low_latency=True), 'winmm')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+    def test_wasapi_queues_and_plays(self):
+        try:
+            out = audioout._WasapiOut(48000, 2, block_ms=10)
+        except OSError as exc:
+            self.skipTest('no output device: %s' % exc)
+        try:
+            out.gain = 0.0
+            out.write(b'\0' * (48000 * 4 // 10))      # 100 ms of silence
+            self.assertGreater(out.queued_ms(), 0)
+            self.assertGreater(out.queued(), 0)
+            out.drain()
+            self.assertEqual(out.queued(), 0)
+        finally:
+            out.close()
+
     def test_other_platforms_have_no_device(self):
         with mock.patch.object(audioout.sys, 'platform', 'sunos5'):
             with self.assertRaises(OSError):

@@ -5,7 +5,7 @@ transmit DMA moves: on Digitakt mk1, stereo pairs of big-endian 32-bit words.
 `frames_from_ssi` turns those into 16-bit little-endian stereo, and a player
 queues them to the host.
 
-`WaveOut` is Windows `winmm`, macOS AudioQueue or Linux libpulse-simple
+`WaveOut` is Windows WASAPI (live audio) or `winmm`, macOS AudioQueue or Linux libpulse-simple
 (PulseAudio or PipeWire) through ctypes -- nothing to install. Elsewhere,
 or when no device opens, `WavFile` records the same stream to a file so the
 output can still be checked by ear afterwards.
@@ -193,6 +193,253 @@ class _WinMMOut:
                                                ctypes.sizeof(hdr))
         self._winmm.waveOutClose(self._handle)
         self._handle = None
+
+
+# -- WASAPI (Windows' own audio interface) ----------------------------------
+# COM through ctypes: each interface pointer points at a table of method
+# pointers, and a method is called with the interface pointer first. The
+# indices are the methods' places in mmdeviceapi.h and audioclient.h
+# (after IUnknown's QueryInterface, AddRef, Release).
+_CLSID_MMDEVICE_ENUMERATOR = 'BCDE0395-E52F-467C-8E3D-C4579291692E'
+_IID_IMMDEVICE_ENUMERATOR = 'A95664D2-9614-4F35-A746-DE8DB63617E6'
+_IID_IAUDIO_CLIENT = '1CB9AD4C-DBFA-4C32-B178-C2F568A703B2'
+_IID_IAUDIO_RENDER_CLIENT = 'F294ACFC-3146-4483-A7BF-ADDCA7C260E2'
+_RELEASE = 2
+_ENUM_GET_DEFAULT_ENDPOINT = 4
+_DEVICE_ACTIVATE = 3
+_CLIENT_INITIALIZE = 3
+_CLIENT_GET_BUFFER_SIZE = 4
+_CLIENT_GET_CURRENT_PADDING = 6
+_CLIENT_START = 10
+_CLIENT_STOP = 11
+_CLIENT_GET_SERVICE = 14
+_RENDER_GET_BUFFER = 3
+_RENDER_RELEASE_BUFFER = 4
+_E_RENDER = 0
+_E_CONSOLE = 0
+_CLSCTX_ALL = 0x17
+_COINIT_MULTITHREADED = 0x0
+_RPC_E_CHANGED_MODE = -2147417850          # 0x80010106: COM already set up
+_AUDCLNT_SHAREMODE_SHARED = 0
+_AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000
+_AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000
+# The device buffer: room for the largest cushion (gui.LIVE_MAX_MS, 240 ms)
+# and more. It is only an upper bound: the latency is what is queued.
+WASAPI_BUFFER_MS = 500
+
+
+class _Guid(ctypes.Structure):
+    _fields_ = [('raw', ctypes.c_ubyte * 16)]
+
+    @classmethod
+    def of(cls, text):
+        import uuid
+        g = cls()
+        ctypes.memmove(g.raw, uuid.UUID(text).bytes_le, 16)
+        return g
+
+
+def _com(obj, index, *argtypes):
+    """-> a callable for method `index` of COM object `obj` (an address),
+    which raises OSError on a failed HRESULT."""
+    functype = getattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE)
+    vtbl = ctypes.cast(ctypes.c_void_p(obj),
+                       ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    fn = functype(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtbl[index])
+
+    def call(*args):
+        hr = fn(obj, *args)
+        if hr < 0:
+            raise OSError('WASAPI call %d failed: HRESULT 0x%08X'
+                          % (index, hr & 0xFFFFFFFF))
+        return hr
+    return call
+
+
+def _com_release(obj):
+    if obj:
+        functype = getattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE)
+        vtbl = ctypes.cast(ctypes.c_void_p(obj),
+                           ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        functype(ctypes.c_ulong, ctypes.c_void_p)(vtbl[_RELEASE])(obj)
+
+
+class _WasapiOut:
+    """Queue 16-bit stereo PCM to the default Windows output device through
+    WASAPI in shared mode, for live audio.
+
+    WinMM (_WinMMOut) is a layer over WASAPI in current Windows, with its
+    own buffering under the blocks it reports, so the cushion the pacing
+    holds was not all the delay. Here the PCM goes straight into the
+    shared-mode engine's buffer, and queued_ms() is the engine's own count
+    of frames not yet played (GetCurrentPadding), so the cushion is the
+    delay, plus the engine's period (about 10 ms).
+
+    The client is polled, not event-driven: every write moves what fits
+    into the device buffer. The emulator writes every few milliseconds,
+    and the buffer (WASAPI_BUFFER_MS) is far longer than any cushion, so
+    nothing is held back here in live use. The stream starts at the first
+    write, so the cushion is in place before the engine reads it.
+    """
+
+    def __init__(self, rate=48000, channels=2, buffers=16, block_ms=20):
+        if sys.platform != 'win32':
+            raise OSError('WASAPI needs Windows')
+        self.rate, self.channels = rate, channels
+        self.gain = 1.0
+        self.frame = 2 * channels
+        self.block_ms = block_ms
+        self.dropped = 0
+        self.played = 0
+        self._pending = bytearray()
+        self._started = False
+        self._enum = self._device = self._client = self._render = None
+        ole = ctypes.OleDLL('ole32')
+        hr = ctypes.windll.ole32.CoInitializeEx(None, _COINIT_MULTITHREADED)
+        if hr < 0 and hr != _RPC_E_CHANGED_MODE:
+            raise OSError('CoInitializeEx failed: 0x%08X' % (hr & 0xFFFFFFFF))
+        try:
+            vp = ctypes.c_void_p
+            enum = vp()
+            ole.CoCreateInstance(
+                ctypes.byref(_Guid.of(_CLSID_MMDEVICE_ENUMERATOR)), None,
+                _CLSCTX_ALL, ctypes.byref(_Guid.of(_IID_IMMDEVICE_ENUMERATOR)),
+                ctypes.byref(enum))
+            self._enum = enum.value
+            device = vp()
+            _com(self._enum, _ENUM_GET_DEFAULT_ENDPOINT, ctypes.c_int,
+                 ctypes.c_int, ctypes.POINTER(vp))(
+                _E_RENDER, _E_CONSOLE, ctypes.byref(device))
+            self._device = device.value
+            client = vp()
+            _com(self._device, _DEVICE_ACTIVATE, ctypes.POINTER(_Guid),
+                 ctypes.c_uint32, vp, ctypes.POINTER(vp))(
+                ctypes.byref(_Guid.of(_IID_IAUDIO_CLIENT)), _CLSCTX_ALL,
+                None, ctypes.byref(client))
+            self._client = client.value
+            fmt = _WaveFormatEx(WAVE_FORMAT_PCM, channels, rate,
+                                rate * self.frame, self.frame, 16, 0)
+            _com(self._client, _CLIENT_INITIALIZE, ctypes.c_int,
+                 ctypes.c_uint32, ctypes.c_int64, ctypes.c_int64,
+                 ctypes.POINTER(_WaveFormatEx), vp)(
+                _AUDCLNT_SHAREMODE_SHARED,
+                _AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | _AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                WASAPI_BUFFER_MS * 10000, 0, ctypes.byref(fmt), None)
+            size = ctypes.c_uint32()
+            _com(self._client, _CLIENT_GET_BUFFER_SIZE,
+                 ctypes.POINTER(ctypes.c_uint32))(ctypes.byref(size))
+            self._capacity = size.value
+            render = vp()
+            _com(self._client, _CLIENT_GET_SERVICE, ctypes.POINTER(_Guid),
+                 ctypes.POINTER(vp))(
+                ctypes.byref(_Guid.of(_IID_IAUDIO_RENDER_CLIENT)),
+                ctypes.byref(render))
+            self._render = render.value
+            print('[audio] WASAPI shared mode, %d-frame device buffer'
+                  % self._capacity, flush=True)
+        except OSError:
+            self.close()
+            raise
+        u32p = ctypes.POINTER(ctypes.c_uint32)
+        self._padding = _com(self._client, _CLIENT_GET_CURRENT_PADDING, u32p)
+        self._get_buffer = _com(self._render, _RENDER_GET_BUFFER,
+                                ctypes.c_uint32,
+                                ctypes.POINTER(ctypes.c_void_p))
+        self._release_buffer = _com(self._render, _RENDER_RELEASE_BUFFER,
+                                    ctypes.c_uint32, ctypes.c_uint32)
+        self._lock = threading.Lock()
+
+    def _device_frames(self):
+        n = ctypes.c_uint32()
+        self._padding(ctypes.byref(n))
+        return n.value
+
+    def _pump(self):
+        """Move what fits from _pending into the device buffer."""
+        frames = min(len(self._pending) // self.frame,
+                     self._capacity - self._device_frames())
+        if frames <= 0:
+            return
+        ptr = ctypes.c_void_p()
+        self._get_buffer(frames, ctypes.byref(ptr))
+        nbytes = frames * self.frame
+        ctypes.memmove(ptr, bytes(self._pending[:nbytes]), nbytes)
+        self._release_buffer(frames, 0)
+        del self._pending[:nbytes]
+        self.played += 1
+        if not self._started:
+            _com(self._client, _CLIENT_START)()
+            self._started = True
+
+    def queued_ms(self):
+        """-> milliseconds handed over and not yet played: the engine's
+        padding and anything still waiting here."""
+        with self._lock:
+            if self._client is None:
+                return 0.0
+            frames = self._device_frames() + len(self._pending) // self.frame
+        return frames * 1000.0 / self.rate
+
+    def queued(self):
+        """Blocks (of block_ms) not yet played, rounded up: 0 only when the
+        stream has run dry."""
+        ms = self.queued_ms()
+        return 0 if ms <= 0 else -(-int(ms) // self.block_ms) or 1
+
+    def write(self, pcm, block=False, abort=None):
+        """Append 16-bit LE PCM and move what fits to the device at once.
+
+        block=False never waits: PCM beyond a full device buffer waits here
+        for the next write (and the oldest is dropped past a second
+        buffer's worth). block=True waits until it has all gone to the
+        device, until `abort()` says to give up."""
+        pcm = apply_gain(pcm, self.gain)
+        with self._lock:
+            if self._client is None:
+                return
+            self._pending += pcm
+            self._pump()
+            limit = self._capacity * self.frame
+            if not block and len(self._pending) > limit:
+                cut = (len(self._pending) - limit) // self.frame * self.frame
+                del self._pending[:cut]
+                self.dropped += 1
+        while block and self._pending:
+            if abort is not None and abort():
+                return
+            time.sleep(0.005)
+            with self._lock:
+                if self._client is None:
+                    return
+                self._pump()
+
+    def drain(self, abort=None):
+        """Wait until everything written has played."""
+        while self.queued_ms() > 0:
+            if abort is not None and abort():
+                return
+            with self._lock:
+                if self._client is not None:
+                    self._pump()
+            time.sleep(0.005)
+
+    def close(self):
+        lock = getattr(self, '_lock', None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            if self._client is not None and self._started:
+                try:
+                    _com(self._client, _CLIENT_STOP)()
+                except OSError:
+                    pass
+            for name in ('_render', '_client', '_device', '_enum'):
+                _com_release(getattr(self, name))
+                setattr(self, name, None)
+        finally:
+            if lock is not None:
+                lock.release()
 
 
 class _AudioStreamBasicDescription(ctypes.Structure):
@@ -834,6 +1081,17 @@ class WaveOut:
     def __new__(cls, rate=48000, channels=2, buffers=16, block_ms=20,
                 low_latency=False):
         if sys.platform == 'win32':
+            # Live audio goes through WASAPI (_WasapiOut), unless
+            # DIGIEMU_AUDIO_API=winmm or it cannot open; replays stay on
+            # WinMM.
+            if (low_latency
+                    and os.environ.get('DIGIEMU_AUDIO_API', '').lower()
+                    != 'winmm'):
+                try:
+                    return _WasapiOut(rate, channels, buffers, block_ms)
+                except (OSError, AttributeError, ValueError) as exc:
+                    print('[audio] WASAPI unavailable (%s); using WinMM'
+                          % exc, flush=True)
             return _WinMMOut(rate, channels, buffers, block_ms)
         if sys.platform == 'darwin':
             return _AudioQueueOut(rate, channels, buffers, block_ms,
