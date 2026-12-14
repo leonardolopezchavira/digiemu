@@ -78,6 +78,7 @@ from emu.dtim import Dtims, Timers
 from emu import (audioout, config, controller, device as devices, edma_sw,
                  intfrc, macactivity, midi, modelboard, native, panel,
                  panelin, panelleds, symbols, usbrpc)
+from emu import sampler
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
 from emu.snapshot import _SnapshotUnpickler, save as save_snapshot
@@ -654,6 +655,10 @@ class Emulator(threading.Thread):
         # class is moved to the efficiency cores whenever another app loads
         # the Mac, and the audio drops out (macactivity.interactive_thread).
         macactivity.interactive_thread()
+        # DIGIEMU_PROFILE=1: sample this thread's stack (emu/sampler.py) and
+        # print where its time goes every PROFILE_EVERY_S.
+        self._sampler = sampler.maybe_start()
+        self._sampler_t = time.time()
         try:
             self._run()
         except BaseException as exc:                    # noqa: BLE001
@@ -1781,6 +1786,13 @@ class Emulator(threading.Thread):
                  else s['px'], s['wall_ips'] / 1e6, 100.0 * s['real'],
                  note), flush=True)
         self._report_dsp()
+        smp = getattr(self, '_sampler', None)
+        if smp is not None and time.time() - self._sampler_t >= \
+                self.PROFILE_EVERY_S:
+            self._sampler_t = time.time()
+            smp.report()
+
+    PROFILE_EVERY_S = 30.0
 
     def _report_dsp(self):
         """The Digitone's two threads since the last report: how busy the
