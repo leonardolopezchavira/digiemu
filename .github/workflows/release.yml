@@ -17,7 +17,9 @@ name: Release
 #   NOTARY_KEY_ID               that key's ID
 #   NOTARY_ISSUER               the Issuer ID above the keys in App Store Connect
 # A pull request from a fork gets no secrets: its app is signed ad hoc and not
-# notarized. A tag without them fails.
+# notarized. A tag without them also builds an app that is signed ad hoc and
+# not notarized; the draft release then says that macOS asks the user to
+# click Open Anyway in System Settings > Privacy & Security one time.
 #
 # The tag must match APP_VERSION in emu/portable.py (tools/ci/release_version.py):
 # bump it in a pull request, merge, then tag the merge commit. Notes come from
@@ -159,6 +161,7 @@ jobs:
     timeout-minutes: 150
     outputs:
       version: ${{ steps.version.outputs.version }}
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
 
@@ -196,11 +199,8 @@ jobs:
           P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
           if [ -z "$P12" ]; then
-            if [ "$GITHUB_REF_TYPE" = tag ]; then
-              echo "a release must be signed, and the MACOS_CERTIFICATE secret is not set"
-              exit 1
-            fi
             echo "no MACOS_CERTIFICATE: this build is signed ad hoc and not notarized"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           kc="$RUNNER_TEMP/signing.keychain-db"
@@ -224,6 +224,7 @@ jobs:
             exit 1
           fi
           echo "identity=$id" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build, sign, self-test, audit, notarize and make the .dmg
         env:
@@ -318,6 +319,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
           MAC_VERSION: ${{ needs.macos-build.outputs.version }}
+          MAC_SIGNED: ${{ needs.macos-build.outputs.signed }}
         run: |
           set -euo pipefail
           if [ "$VERSION" != "$MAC_VERSION" ]; then
@@ -349,7 +351,12 @@ jobs:
             echo
             echo "Built by GitHub Actions from tag \`$TAG\` (commit \`${GITHUB_SHA:0:7}\`) with \`tools/build-windows.ps1\` on Python $py ([the run]($run)). The bundled \`unicorn.dll\` (SHA-256 \`$dll\`) is Unicorn 2.1.4 with the patches in \`patches/\`, built from source on the runner."
             echo
-            echo "The macOS app (Apple silicon) is built the same way, with \`tools/build-macos.sh\` on Python $mpy. Its \`libunicorn.2.dylib\` is built from the same sources (SHA-256 \`$dylib\` as built; bundling rewrites and signs it). The app is signed with a Developer ID and notarized by Apple."
+            if [ "$MAC_SIGNED" = true ]; then
+              how="The app is signed with a Developer ID and notarized by Apple."
+            else
+              how="The app is signed ad hoc and is not notarized by Apple. The first time you open it, macOS cannot verify it: open System Settings > Privacy & Security, scroll down and click Open Anyway, then confirm. You do this one time."
+            fi
+            echo "The macOS app (Apple silicon) is built the same way, with \`tools/build-macos.sh\` on Python $mpy. Its \`libunicorn.2.dylib\` is built from the same sources (SHA-256 \`$dylib\` as built; bundling rewrites and signs it). $how"
             echo
             echo "**No Elektron firmware is included.** digiemu is not affiliated with or endorsed by Elektron."
           } > notes.md
