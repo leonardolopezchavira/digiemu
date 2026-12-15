@@ -233,6 +233,22 @@ part. Two changes increased the maximum speed from approximately 1.0 to
   changes increased the speed from 1.11 to 2.19 times real time. To stop
   inline EMAC, set `DIGIEMU_EMAC_INLINE=0`.
 
+After these changes, the main CPU was the slowest part. The audio DMA,
+the loops of the audio port (SSI) and the start of each interrupt used
+Python calls. The native audio path does these steps in the patched Unicorn
+engine (refer to [patches/README.md](patches/README.md)). The main CPU
+starts the DSP transfers on channel 47 with SSRT. It does this
+approximately 3,000 times each second, and each start is now approximately
+seven times faster. The results with live audio (15 December 2026):
+
+- On the M1 Mac, the Digitone and the Model:Cycles played at 100% of real
+  time with no dropouts.
+- On a Windows laptop with an Intel Core i7-8550U on mains power, the
+  speed increased from 93 to 97% to 99 to 101% of real time. The clicks
+  stopped.
+
+To stop the native audio path, set `DIGIEMU_NATIVE_AUDIO=0`.
+
 To play the Digitone, use `tools/macos/Open Digitone.command`. To measure
 the speed without a window, use `tools/dncapbench.py`.
 

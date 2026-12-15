@@ -26,8 +26,8 @@ This repository does not contain Elektron code. Elektron does not approve or
 support this project.
 
 **NOTE:** We did most of the work and the tests on an Apple silicon Mac (an
-M1 MacBook Air). We did a test of the Windows zip on one laptop. For the
-results, refer to [Windows](#windows).
+M1 MacBook Air). We also did a test of the Windows zip on one laptop. For
+the results, refer to [Windows](#windows).
 
 ## Status of each machine
 
@@ -184,6 +184,12 @@ modified OS build does not get a port.
   ([patches/README.md](patches/README.md#what-the-inline-emac-patch-changes)).
   On the Digitone, the DSP does not use a jump routine on its fastest path.
   The DSP also has its own block budget.
+- **Native audio path:** The audio DMA starts, the loops of the audio port
+  (SSI) and the start of each interrupt run in native code, not in Python
+  ([patches/README.md](patches/README.md)). On the Digitone, the main CPU
+  starts approximately 3,000 DMA transfers each second, and each start is
+  now approximately seven times faster. All four machines use the faster
+  start of an interrupt. To stop this, set `DIGIEMU_NATIVE_AUDIO=0`.
 - **Threads on a Mac:** The emulator thread and the window thread stay on
   the performance cores. During live audio, the emulator thread is a
   real-time thread.
@@ -356,9 +362,12 @@ Core i7-8550U, 16 GB of memory and Windows 11 (14 December 2026).
 
 - **Results on that laptop:**
   - The Model:Cycles plays correctly.
-  - The Digitone plays at 93 to 97% of real time when the laptop is on
-    mains power. This is not sufficient: you hear clicks. On battery power
-    it plays at 25 to 37% of real time. Use a faster PC for the Digitone.
+  - The Digitone plays at 99 to 101% of real time when the laptop is on
+    mains power, with no dropouts (15 December 2026). Before the native
+    audio path, it played at 93 to 97% of real time, and you heard clicks.
+    On battery power it plays at 25 to 37% of real time. Do not use battery
+    power for the Digitone.
+  - Set the power mode to Best Performance.
   - Smart App Control blocks the app because the app has no code
     signature. To use the app, set Smart App Control to off in Windows
     Security. You possibly cannot set it to on again.
@@ -403,7 +412,7 @@ Core i7-8550U, 16 GB of memory and Windows 11 (14 December 2026).
 | [MODELS.md](MODELS.md) | The Model:Cycles and Model:Samples: panel, LEDs, USB port and Transfer |
 | [DIGITONE-MK1.md](DIGITONE-MK1.md) | The Digitone mk1: second CPU, panel, speed and USB port |
 | [DIGITAKT-MK1.md](DIGITAKT-MK1.md) | The Digitakt mk1: boot, panel, audio, USB port and the heap damage during the first boot |
-| [patches/README.md](patches/README.md) | The Unicorn patches: block budget, native timer, idle loop, panel and EMAC |
+| [patches/README.md](patches/README.md) | The Unicorn patches: block budget, native timer, idle loop, panel, EMAC and audio path |
 | [docs/STATUS.md](docs/STATUS.md) | The status of the emulation |
 
 ## Licence and credits
