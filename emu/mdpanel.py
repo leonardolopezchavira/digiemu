@@ -279,7 +279,7 @@ def _product(syx):
 
 class ModelPanel(DigitaktPanel):
     PRODUCT = 'Model'
-    TITLE = 'digiemu — Elektron Model emulator (unofficial)'
+    TITLE = 'emutron — Elektron Model emulator (unofficial)'
     SUBTITLE = ('Elektron Model emulator · unofficial, not affiliated with '
                 'Elektron')
     BUTTONS = BUTTONS
@@ -298,7 +298,7 @@ class ModelPanel(DigitaktPanel):
         name = getattr(dev, 'name', None)
         if name:
             self.PRODUCT = name
-            self.TITLE = 'digiemu — %s emulator (unofficial)' % name
+            self.TITLE = 'emutron — %s emulator (unofficial)' % name
             self.SUBTITLE = ('%s emulator · unofficial, not affiliated with '
                              'Elektron' % name)
             self.SAMPLES = getattr(dev, 'short', None) == 'ms'

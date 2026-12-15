@@ -16,7 +16,7 @@ synthetic PE header stands in for PyInstaller's bootloader) and every module
 the app imports inside functions in the bundle (the source is scanned for
 them, and the self-test's imports check is run against a stub importer).
 
-The macOS app (digiemu.app) gets the same treatment: bundle_guard.audit_app()
+The macOS app (emutron.app) gets the same treatment: bundle_guard.audit_app()
 on synthetic app trees (arm64 Mach-O headers stand in for the binaries), and
 packaging/digiemu-macos.spec run with stand-ins for Analysis/EXE/COLLECT/
 BUNDLE.
@@ -116,9 +116,9 @@ PE_DC, PE_CS = 0x80 + 24 + 70, 0x80 + 24 + 64      # where _pe() puts the two fi
 
 def _clean_dist(root):
     """A minimal bundle that passes every rule."""
-    dist = os.path.join(root, 'digiemu')
-    _put(dist, 'digiemu.exe', _pe(tail=b'windowed' + ARCHIVE))
-    _put(dist, 'digiemu-console.exe', _pe(tail=b'console' + ARCHIVE))
+    dist = os.path.join(root, 'emutron')
+    _put(dist, 'emutron.exe', _pe(tail=b'windowed' + ARCHIVE))
+    _put(dist, 'emutron-console.exe', _pe(tail=b'console' + ARCHIVE))
     _put(dist, '_internal/unicorn/lib/unicorn.dll', UC_BYTES)
     _put(dist, '_internal/capstone/lib/capstone.dll', b'MZ capstone')
     _put(dist, '_internal/devices/digitakt.toml', b'[device]\nname = "Digitakt"\n')
@@ -145,7 +145,7 @@ class BundleGuardTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(files, sorted(files))
         self.assertIn('_internal/unicorn/lib/unicorn.dll', files)
-        self.assertIn('digiemu.exe', files)
+        self.assertIn('emutron.exe', files)
 
     def test_each_firmware_path_rule_fires_on_its_own(self):
         for rel in ('_internal/Digitakt_OS1.53.syx', '_internal/x/gui.snap',
@@ -180,7 +180,7 @@ class BundleGuardTest(unittest.TestCase):
         self.assertTrue(any('unicorn.dll' in p for p in self.audit()[1]))
 
     def test_missing_pieces_are_refused(self):
-        for rel in ('_internal/capstone/lib/capstone.dll', 'digiemu-console.exe',
+        for rel in ('_internal/capstone/lib/capstone.dll', 'emutron-console.exe',
                     '_internal/unicorn/lib/unicorn.dll'):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
                 dist = _clean_dist(tmp)
@@ -188,7 +188,7 @@ class BundleGuardTest(unittest.TestCase):
                 self.assertTrue(guard.audit(dist)[1])
 
     def test_used_folder_is_refused_at_the_top_level(self):
-        # digiemu.exe run in place makes logs/ and firmware/ next to itself.
+        # emutron.exe run in place makes logs/ and firmware/ next to itself.
         for rel in ('logs/launcher.log', 'firmware/dt1/firmware.json',
                     'README.txt', 'Digitakt_OS1.53.syx'):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
@@ -229,7 +229,7 @@ class BundleGuardTest(unittest.TestCase):
     def test_private_modules_in_the_exe_archive_are_refused(self):
         seen = []
         self.assertEqual(self.audit(lister=self.lister(self.ARCHIVE_NAMES, seen))[1], [])
-        self.assertEqual(sorted(seen), ['digiemu-console.exe', 'digiemu.exe'])
+        self.assertEqual(sorted(seen), ['emutron-console.exe', 'emutron.exe'])
         for bad in ('machinepatch', 'tools.machinepatch', 'dt2.build', 'dt2.authcode',
                     'dt2.aplib', 'content_hmac', 'tools.patchimg.sub', 'mmiotrace'):
             with self.subTest(bad=bad):
@@ -243,16 +243,16 @@ class BundleGuardTest(unittest.TestCase):
                 files, problems = self.audit(lister=self.lister(names))
                 self.assertEqual(files, [])
                 self.assertEqual(len(problems), 2, problems)          # one per exe
-                for p, exe in zip(sorted(problems), ('digiemu-console.exe', 'digiemu.exe')):
+                for p, exe in zip(sorted(problems), ('emutron-console.exe', 'emutron.exe')):
                     self.assertTrue(p.startswith(exe + ':'), p)
                     self.assertTrue(p.endswith(': ' + gone), p)
 
     def test_an_exe_with_control_flow_guard_is_refused(self):
-        _put(self.dist, 'digiemu-console.exe', _pe(CFG))
+        _put(self.dist, 'emutron-console.exe', _pe(CFG))
         files, problems = self.audit()
         self.assertEqual(files, [])
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn('digiemu-console.exe: built with Control Flow Guard', problems[0])
+        self.assertIn('emutron-console.exe: built with Control Flow Guard', problems[0])
         self.assertIn('0xc160', problems[0])
 
     def test_an_exe_with_a_stale_checksum_or_no_pe_header_is_refused(self):
@@ -263,10 +263,10 @@ class BundleGuardTest(unittest.TestCase):
                           (_pe()[:0x98] + b'\x07\x01' + _pe()[0x9a:], 'magic 0x107')):
             with self.subTest(why=why), tempfile.TemporaryDirectory() as tmp:
                 dist = _clean_dist(tmp)
-                _put(dist, 'digiemu.exe', data)
+                _put(dist, 'emutron.exe', data)
                 problems = guard.audit(dist)[1]
                 self.assertEqual(len(problems), 1, problems)
-                self.assertTrue(problems[0].startswith('digiemu.exe: '), problems[0])
+                self.assertTrue(problems[0].startswith('emutron.exe: '), problems[0])
                 self.assertIn(why, problems[0])
 
     def test_size_budget(self):
@@ -275,10 +275,10 @@ class BundleGuardTest(unittest.TestCase):
     def test_zip_holds_exactly_the_audited_files(self):
         files, problems = self.audit()
         self.assertEqual(problems, [])
-        out = guard.make_zip(self.dist, files, os.path.join(self.tmp, 'digiemu-win64-9.9.9.zip'))
+        out = guard.make_zip(self.dist, files, os.path.join(self.tmp, 'emutron-win64-9.9.9.zip'))
         with zipfile.ZipFile(out) as zf:
-            self.assertEqual(sorted(zf.namelist()), ['digiemu/' + f for f in files])
-            self.assertEqual(zf.read('digiemu/_internal/unicorn/lib/unicorn.dll'), UC_BYTES)
+            self.assertEqual(sorted(zf.namelist()), ['emutron/' + f for f in files])
+            self.assertEqual(zf.read('emutron/_internal/unicorn/lib/unicorn.dll'), UC_BYTES)
         self.assertFalse(os.path.exists(out + '.tmp'))
         with self.assertRaises(ValueError):
             guard.make_zip(self.dist, [], out)
@@ -356,7 +356,7 @@ class ControlFlowGuardTest(unittest.TestCase):
             self.skipTest('no PE file with a checksum here (not Windows)')
 
     def test_clear_changes_only_the_bit_and_the_checksum(self):
-        path = _put(self.tmp, 'digiemu-console.exe', _pe(CFG))
+        path = _put(self.tmp, 'emutron-console.exe', _pe(CFG))
         with open(path, 'rb') as fh:
             before = fh.read()
         result = guard.clear_guard_cf(path)
@@ -374,9 +374,9 @@ class ControlFlowGuardTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', after, PE_CS)[0], _ref_checksum(after, PE_CS))
         # Byte for byte what a toolchain that never set the bit would write.
         self.assertEqual(after, _pe(NO_CFG))
-        self.assertEqual(os.listdir(self.tmp), ['digiemu-console.exe'])     # no .tmp left
-        self.assertIsNone(guard.exe_problem(path, 'digiemu-console.exe'))
-        line = guard.describe_guard_cf('digiemu-console.exe', result)
+        self.assertEqual(os.listdir(self.tmp), ['emutron-console.exe'])     # no .tmp left
+        self.assertIsNone(guard.exe_problem(path, 'emutron-console.exe'))
+        line = guard.describe_guard_cf('emutron-console.exe', result)
         self.assertIn('GUARD_CF cleared: DllCharacteristics 0xc160 -> 0x8160', line)
         # Again: nothing to do, the file is not rewritten.
         mtime = os.stat(path).st_mtime_ns
@@ -386,13 +386,13 @@ class ControlFlowGuardTest(unittest.TestCase):
         self.assertIn('already clear', guard.describe_guard_cf('x.exe', again))
 
     def test_clear_also_repairs_a_stale_checksum(self):
-        path = _put(self.tmp, 'digiemu.exe', _pe(NO_CFG, checksum=0))
+        path = _put(self.tmp, 'emutron.exe', _pe(NO_CFG, checksum=0))
         self.assertTrue(guard.clear_guard_cf(path)['changed'])
         with open(path, 'rb') as fh:
             self.assertEqual(fh.read(), _pe(NO_CFG))
 
     def test_clear_refuses_what_is_not_a_pe_image(self):
-        path = _put(self.tmp, 'digiemu.exe', b'MZ but nothing else')
+        path = _put(self.tmp, 'emutron.exe', b'MZ but nothing else')
         with self.assertRaises(ValueError):
             guard.clear_guard_cf(path)
         with open(path, 'rb') as fh:
@@ -470,9 +470,9 @@ class SpecTest(unittest.TestCase):
         self.pure = [(m, '/r/%s.py' % m.replace('.', '/'), 'PYMODULE')
                      for m in guard.REQUIRED_MODULES]
         # COLLECT writes the exes as PyInstaller does: with the bootloader's CFG.
-        self.collect_writes = {'digiemu.exe': _pe(CFG, tail=b'w' + ARCHIVE),
-                               'digiemu-console.exe': _pe(CFG, tail=b'c' + ARCHIVE)}
-        self.dist = os.path.join(self.tmp, 'dist', 'digiemu')
+        self.collect_writes = {'emutron.exe': _pe(CFG, tail=b'w' + ARCHIVE),
+                               'emutron-console.exe': _pe(CFG, tail=b'c' + ARCHIVE)}
+        self.dist = os.path.join(self.tmp, 'dist', 'emutron')
         self.spec_out = ''
 
     def tearDown(self):
@@ -546,9 +546,9 @@ class SpecTest(unittest.TestCase):
     def test_windowed_and_console_exes_share_one_collect(self):
         made = self.run_spec()
         exes = {e.kwargs['name']: e for e in made['exe']}
-        self.assertEqual(set(exes), {'digiemu', 'digiemu-console'})
-        self.assertFalse(exes['digiemu'].kwargs['console'])
-        self.assertTrue(exes['digiemu-console'].kwargs['console'])
+        self.assertEqual(set(exes), {'emutron', 'emutron-console'})
+        self.assertFalse(exes['emutron'].kwargs['console'])
+        self.assertTrue(exes['emutron-console'].kwargs['console'])
         for e in exes.values():
             self.assertIn(('X utf8', None, 'OPTION'), e.args[2])
             self.assertFalse(e.kwargs['upx'])
@@ -556,7 +556,7 @@ class SpecTest(unittest.TestCase):
             self.assertTrue(e.kwargs['exclude_binaries'])
             self.assertEqual(e.kwargs['contents_directory'], '_internal')
         (coll,) = made['collect']
-        self.assertEqual(coll.kwargs['name'], 'digiemu')
+        self.assertEqual(coll.kwargs['name'], 'emutron')
         self.assertFalse(coll.kwargs['upx'])
         self.assertEqual([a for a in coll.args if a in made['exe']], made['exe'])
 
@@ -610,10 +610,10 @@ class SpecTest(unittest.TestCase):
                 self.assertIsNone(guard.exe_problem(path, name))
                 self.assertIn('digiemu.spec: %s: GUARD_CF cleared: DllCharacteristics '
                               '0xc160 -> 0x8160' % name, self.spec_out)
-        self.assertEqual(sorted(os.listdir(self.dist)), ['digiemu-console.exe', 'digiemu.exe'])
+        self.assertEqual(sorted(os.listdir(self.dist)), ['emutron-console.exe', 'emutron.exe'])
 
     def test_a_missing_exe_after_collect_stops_the_build(self):
-        del self.collect_writes['digiemu-console.exe']
+        del self.collect_writes['emutron-console.exe']
         with self.assertRaises(SystemExit) as cm:
             self.run_spec()
         self.assertIn('COLLECT did not write', str(cm.exception))
@@ -636,17 +636,17 @@ class EntryTest(unittest.TestCase):
             self.assertEqual(entry.app_root(), os.path.abspath(os.path.join('x', 'home')))
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(entry.app_root(), os.path.join(REPO, 'portable'))
-        exe = os.path.join(os.path.abspath(os.sep), 'Apps', 'digi kit', 'digiemu.exe')
+        exe = os.path.join(os.path.abspath(os.sep), 'Apps', 'digi kit', 'emutron.exe')
         with mock.patch.object(sys, 'frozen', True, create=True), \
                 mock.patch.object(sys, 'platform', 'win32'), \
                 mock.patch.object(sys, 'executable', exe), \
                 mock.patch.dict(os.environ, {'DIGIEMU_HOME': 'ignored'}):
             self.assertEqual(entry.app_root(), os.path.dirname(exe))
         # The macOS app: never inside the signed bundle.
-        app = os.path.join(os.path.abspath(os.sep), 'Applications', 'digiemu.app')
+        app = os.path.join(os.path.abspath(os.sep), 'Applications', 'emutron.app')
         with mock.patch.object(sys, 'frozen', True, create=True), \
                 mock.patch.object(sys, 'platform', 'darwin'), \
-                mock.patch.object(sys, 'executable', os.path.join(app, 'Contents', 'MacOS', 'digiemu')), \
+                mock.patch.object(sys, 'executable', os.path.join(app, 'Contents', 'MacOS', 'emutron')), \
                 mock.patch.dict(os.environ, {'DIGIEMU_HOME': 'ignored', 'HOME': os.path.join('x', 'me')}):
             self.assertEqual(entry.app_root(), os.path.join('x', 'me', 'Library', 'Application Support',
                                                             'digiemu'))
@@ -971,11 +971,11 @@ def _macho(cputype=CPU_ARM64, uuid=UUID, filetype=6, tail=b''):
 
 
 def _clean_app(root):
-    """A minimal digiemu.app that passes every rule, with the links
+    """A minimal emutron.app that passes every rule, with the links
     PyInstaller makes between Resources and Frameworks."""
-    app = os.path.join(root, 'digiemu.app')
+    app = os.path.join(root, 'emutron.app')
     _put(app, 'Contents/Info.plist', b'<plist/>')
-    _put(app, 'Contents/MacOS/digiemu', _macho(filetype=2, uuid=None, tail=ARCHIVE))
+    _put(app, 'Contents/MacOS/emutron', _macho(filetype=2, uuid=None, tail=ARCHIVE))
     _put(app, 'Contents/Frameworks/unicorn/lib/libunicorn.2.dylib', _macho())
     _put(app, 'Contents/Frameworks/capstone/lib/libcapstone.dylib', _macho(uuid=bytes(16)))
     _put(app, 'Contents/Resources/devices/digitakt.toml', b'[device]\nname = "Digitakt"\n')
@@ -1016,7 +1016,7 @@ class AppBundleGuardTest(unittest.TestCase):
         seen = []
         files, problems = self.audit(lister=self.lister(self.ARCHIVE_NAMES, seen))
         self.assertEqual(problems, [])
-        self.assertEqual(seen, [os.path.join('Contents', 'MacOS', 'digiemu')])
+        self.assertEqual(seen, [os.path.join('Contents', 'MacOS', 'emutron')])
         self.assertIn(guard.APP_UNICORN, files)
         self.assertIn(guard.APP_EXE, files)
         # Links are not files of their own: their targets are audited.
@@ -1047,11 +1047,11 @@ class AppBundleGuardTest(unittest.TestCase):
 
     def test_the_layout_is_checked(self):
         _put(self.app, 'stray.txt')
-        _put(self.app, 'Contents/MacOS/digiemu-console')
+        _put(self.app, 'Contents/MacOS/emutron-console')
         problems = self.audit()[1]
         self.assertEqual(len(problems), 2, problems)
         self.assertIn('the app must hold only Contents', problems[0])
-        self.assertIn('Contents/MacOS: must hold only digiemu', problems[1])
+        self.assertIn('Contents/MacOS: must hold only emutron', problems[1])
 
     def test_the_executable_must_be_arm64_mach_o(self):
         exe = os.path.join(self.app, *guard.APP_EXE.split('/'))
@@ -1202,7 +1202,7 @@ class MacSpecTest(unittest.TestCase):
     def test_one_windowed_arm64_executable_signed_with_allow_jit(self):
         made = self.run_spec()
         exe = made['exe'].kwargs
-        self.assertEqual(exe['name'], 'digiemu')
+        self.assertEqual(exe['name'], 'emutron')
         self.assertFalse(exe['console'])
         self.assertFalse(exe['argv_emulation'])
         self.assertEqual(exe['target_arch'], 'arm64')
@@ -1218,7 +1218,7 @@ class MacSpecTest(unittest.TestCase):
         made = self.run_spec()
         b = made['bundle']
         self.assertIs(b.args[0], made['collect'])
-        self.assertEqual(b.kwargs['name'], 'digiemu.app')
+        self.assertEqual(b.kwargs['name'], 'emutron.app')
         self.assertEqual(b.kwargs['bundle_identifier'], 'io.github.irpina.digiemu')
         self.assertEqual(b.kwargs['version'], '1.2.3')
         self.assertEqual(b.kwargs['info_plist']['CFBundleVersion'], '1.2.3')
@@ -1297,7 +1297,7 @@ class RepoFilesTest(unittest.TestCase):
             self.skipTest('not a git work tree')
         for rel in ('portable/firmware/dt1-1.53-9bdd44bb/firmware.json',
                     'firmware/dt1-1.53-9bdd44bb/.ladder.json', 'build/digiemu/x',
-                    'dist/digiemu/digiemu.exe', 'build-out/digiemu-win64-0.1.0.zip',
+                    'dist/digiemu/emutron.exe', 'build-out/emutron-win64-0.1.0.zip',
                     'digiemu.spec', 'packaging/__pycache__/x.pyc'):
             with self.subTest(rel=rel):
                 self.assertEqual(subprocess.run(['git', 'check-ignore', '-q', rel],
@@ -1324,7 +1324,7 @@ class RepoFilesTest(unittest.TestCase):
             text = fh.read()
         order = ['# -- 2. PyInstaller', "step 'signature'", "step 'self-test (frozen, signed)'",
                  "step 'audit'", "step 'notarize the app'", "step 'the .dmg'",
-                 'audit "$mnt/digiemu.app"', "step 'notarize the .dmg'"]
+                 'audit "$mnt/emutron.app"', "step 'notarize the .dmg'"]
         at = [text.index(s) for s in order]
         self.assertEqual(at, sorted(at))
         self.assertIn('com.apple.security.cs.allow-jit', text)

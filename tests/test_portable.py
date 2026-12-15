@@ -319,7 +319,7 @@ class LayoutTest(Base):
         self.assertEqual(portable.devices_dir(), os.path.join(REPO, 'devices'))
 
     def test_frozen_root_is_the_exe_folder(self):
-        exe = os.path.join(self.tmp, 'dist', 'digiemu.exe')
+        exe = os.path.join(self.tmp, 'dist', 'emutron.exe')
         meipass = os.path.join(self.tmp, 'dist', '_internal')
         os.environ['DIGIEMU_HOME'] = self.home     # ignored when frozen
         with mock.patch.object(sys, 'frozen', True, create=True), \
@@ -334,9 +334,9 @@ class LayoutTest(Base):
             self.assertEqual(portable.app_root(self.home), self.home)
 
     def test_frozen_macos_root_is_application_support(self):
-        # Nothing may be written inside the signed digiemu.app.
-        exe = os.path.join(self.tmp, 'digiemu.app', 'Contents', 'MacOS', 'digiemu')
-        meipass = os.path.join(self.tmp, 'digiemu.app', 'Contents', 'Frameworks')
+        # Nothing may be written inside the signed emutron.app.
+        exe = os.path.join(self.tmp, 'emutron.app', 'Contents', 'MacOS', 'emutron')
+        meipass = os.path.join(self.tmp, 'emutron.app', 'Contents', 'Frameworks')
         support = os.path.join(self.tmp, 'Library', 'Application Support', 'digiemu')
         os.environ['DIGIEMU_HOME'] = self.home     # ignored when frozen
         with mock.patch.object(sys, 'frozen', True, create=True), \
@@ -719,7 +719,7 @@ class ProtocolTest(Base):
 
 class CommandTest(Base):
     def test_frozen_uses_the_exe_itself(self):
-        exe = os.path.join(self.tmp, 'digiemu.exe')
+        exe = os.path.join(self.tmp, 'emutron.exe')
         fwdir = os.path.join(self.home, 'firmware', 'dt1-1.53-9bdd44bb')
         with mock.patch.object(sys, 'frozen', True, create=True), \
                 mock.patch.object(sys, 'executable', exe):
@@ -1654,7 +1654,7 @@ class SelftestTest(Base):
                                os.path.join(REPO, 'packaging', 'digiemu_main.py'),
                                '--selftest', '--json', path])
         self.assertTrue(os.path.isfile(cmd[1]))
-        exe = os.path.join(self.tmp, 'digiemu.exe')
+        exe = os.path.join(self.tmp, 'emutron.exe')
         with mock.patch.object(sys, 'frozen', True, create=True), \
                 mock.patch.object(sys, 'executable', exe):
             self.assertEqual(portable.selftest_command(path),
@@ -1706,7 +1706,7 @@ class SelftestTest(Base):
         self.assertTrue(res['ok'], res)
 
     def test_a_child_that_cannot_start(self):
-        missing = os.path.join(self.tmp, 'missing', 'digiemu.exe')
+        missing = os.path.join(self.tmp, 'missing', 'emutron.exe')
         with mock.patch.object(portable, 'selftest_command', lambda p: [missing]):
             res = portable.run_selftest(timeout=30)
         self.assertFalse(res['ok'])
@@ -2159,7 +2159,7 @@ class LauncherTest(Base):
         self.assertIn('No firmware yet', app.note.get())
         self.assertTrue(app.buttons['play'].disabled)
         self.assertFalse(app.buttons['add'].disabled)
-        self.assertEqual(root.opts['title'], 'digiemu %s' % portable.APP_VERSION)
+        self.assertEqual(root.opts['title'], 'emutron %s' % portable.APP_VERSION)
 
     def test_add_identifies_prepares_and_starts_the_build(self):
         rel = release('known')
@@ -2369,8 +2369,8 @@ class LauncherTest(Base):
             app._run_selftest()
         app._poll()
         self.assertIn('unicorn_compat', app.banner.get())
-        self.assertIn(('showerror', 'digiemu self-test failed'), self.dialogs.calls)
-        self.assertIn('unicorn_compat', self.dialogs.texts['digiemu self-test failed'])
+        self.assertIn(('showerror', 'emutron self-test failed'), self.dialogs.calls)
+        self.assertIn('unicorn_compat', self.dialogs.texts['emutron self-test failed'])
         self.assertIs(app.selftest, res)
         self.assertFalse(app.buttons['add'].disabled)       # still usable
 

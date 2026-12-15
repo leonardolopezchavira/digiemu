@@ -199,7 +199,7 @@ SILVER_THEME = {
 
 class DigitonePanel(DigitaktPanel):
     PRODUCT = 'Digitone'
-    TITLE = 'digiemu — Digitone mk1 emulator (unofficial)'
+    TITLE = 'emutron — Digitone mk1 emulator (unofficial)'
     SUBTITLE = ('Digitone mk1 emulator · unofficial, not affiliated with '
                 'Elektron')
     BUTTONS = BUTTONS

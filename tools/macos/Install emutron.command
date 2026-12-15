@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Install digiemu from this folder on an Apple silicon Mac: double-click it
+# Install emutron from this folder on an Apple silicon Mac: double-click it
 # (or run it with zsh). It can be run again at any time: whatever is already
 # done is skipped, so a second run only adds firmware.
 #
@@ -31,9 +31,9 @@ finish() {
 }
 fail() { finish "Install stopped: $*" 1 }
 
-print -P "%BInstalling digiemu in%b $R"
+print -P "%BInstalling emutron in%b $R"
 
-[[ $(uname -m) == arm64 ]] || fail "digiemu needs a Mac with Apple silicon (M1 or later)."
+[[ $(uname -m) == arm64 ]] || fail "emutron needs a Mac with Apple silicon (M1 or later)."
 
 # A folder downloaded as a ZIP is quarantined, and macOS would ask about
 # every launcher in it; this is your own copy, so clear that once.
@@ -44,7 +44,7 @@ step "1/5  Apple's command line developer tools"
 if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find clang >/dev/null 2>&1; then
   xcode-select --install 2>/dev/null
   finish "macOS is now installing Apple's command line developer tools.
-When that has finished, double-click \"Install digiemu\" again." 0
+When that has finished, double-click \"Install emutron\" again." 0
 fi
 print "Already installed."
 
@@ -95,7 +95,7 @@ return out' 2>/dev/null)
   syx=(${(f)picked})
 fi
 if (( ! $#syx )); then
-  print "No firmware picked. Run \"Install digiemu\" again to add it later."
+  print "No firmware picked. Run \"Install emutron\" again to add it later."
 fi
 for f in $syx; do
   [[ -f $f ]] || { print "Not a file: $f"; continue; }

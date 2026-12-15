@@ -9,7 +9,7 @@ the app. There are three ways it could get in, and one check for each:
   * the spec collects it: a datas glob that is too wide, or collect_* on a
     package that sits next to the data. The spec calls toc_problems() on its
     Analysis before anything is written.
-  * someone runs dist/digiemu/digiemu.exe in place and then zips dist.
+  * someone runs dist/emutron/emutron.exe in place and then zips dist.
     audit() walks the finished folder, and make_zip() writes only the files
     that audit() has just passed. Nothing else should ever zip dist.
   * a private module is pulled in by an import and lands inside an exe's
@@ -30,7 +30,7 @@ audit() refuses both: an archive that lacks a module the app imports at run
 time (REQUIRED_MODULES), and an exe that still runs under Control Flow Guard
 (clear_guard_cf() explains why Unicorn cannot).
 
-The macOS app (digiemu.app) gets the same rules from audit_app(), adapted to
+The macOS app (emutron.app) gets the same rules from audit_app(), adapted to
 its layout: PyInstaller's Contents/ tree, whose links are allowed as long as
 they stay inside the app, one arm64 executable, and libunicorn.2.dylib
 identified by its build UUID (macho_uuid() says why not its hash). It ships
@@ -40,7 +40,7 @@ Stdlib only, plus PyInstaller's archive reader when present, so the tests can
 run it on synthetic trees. CLI:
     python packaging/bundle_guard.py DIST [--devices DIR] [--unicorn-sha256 HEX]
                                           [--require-pyz] [--zip OUT.zip]
-    python packaging/bundle_guard.py dist/digiemu.app [--devices DIR]
+    python packaging/bundle_guard.py dist/emutron.app [--devices DIR]
                                           [--unicorn-source DYLIB] [--require-pyz]
 """
 import argparse
@@ -57,16 +57,16 @@ try:
 except ImportError:                                 # pragma: no cover (3.10)
     tomllib = None
 
-# The top level of dist/digiemu. Anything else there (logs/ or firmware/ from
+# The top level of dist/emutron. Anything else there (logs/ or firmware/ from
 # a test run, a copied .syx) means the folder has been used, not only built.
-EXES = ('digiemu.exe', 'digiemu-console.exe')
+EXES = ('emutron.exe', 'emutron-console.exe')
 CONTENTS = '_internal'
 TOP_LEVEL = EXES + (CONTENTS,)
 UNICORN_DLL = CONTENTS + '/unicorn/lib/unicorn.dll'
 CAPSTONE_DLL = CONTENTS + '/capstone/lib/capstone.dll'
 
-# The macOS app, relative to digiemu.app (audit_app()).
-APP_EXE = 'Contents/MacOS/digiemu'
+# The macOS app, relative to emutron.app (audit_app()).
+APP_EXE = 'Contents/MacOS/emutron'
 APP_UNICORN = 'Contents/Frameworks/unicorn/lib/libunicorn.2.dylib'
 APP_CAPSTONE = 'Contents/Frameworks/capstone/lib/libcapstone.dylib'
 
@@ -414,7 +414,7 @@ def audit(dist, devices_dir=None, unicorn_sha256=None, lister=None,
     """-> (files, problems). `files` are the bundle-relative paths ('/'
     separated, sorted) that make_zip() may write; any problem means none.
 
-    dist is the COLLECT folder (dist/digiemu). Both exes must be PE images
+    dist is the COLLECT folder (dist/emutron). Both exes must be PE images
     without Control Flow Guard and with a correct PE checksum (see
     clear_guard_cf). unicorn_sha256, when given, must match
     _internal/unicorn/lib/unicorn.dll. lister maps an exe path to its
@@ -510,7 +510,7 @@ def _inside_app(link, real_app):
 
 def audit_app(app, devices_dir=None, unicorn_uuid=None, lister=None,
               require_pyz=False, max_bytes=MAX_BYTES, required=REQUIRED_MODULES):
-    """-> (files, problems) for the macOS app `app` (dist/digiemu.app), as
+    """-> (files, problems) for the macOS app `app` (dist/emutron.app), as
     audit() is for the Windows folder: the same deny rules, firmware hashes,
     size budget and archive checks. What differs is the layout. The app
     holds only Contents/, and Contents/MacOS only the arm64 executable.
@@ -527,8 +527,8 @@ def audit_app(app, devices_dir=None, unicorn_uuid=None, lister=None,
     if top != ['Contents']:
         problems.append('%s: the app must hold only Contents, found %s' % (app, ', '.join(top)))
     macos = os.path.join(app, 'Contents', 'MacOS')
-    if os.path.isdir(macos) and sorted(os.listdir(macos)) != ['digiemu']:
-        problems.append('Contents/MacOS: must hold only digiemu, found %s'
+    if os.path.isdir(macos) and sorted(os.listdir(macos)) != ['emutron']:
+        problems.append('Contents/MacOS: must hold only emutron, found %s'
                         % ', '.join(sorted(os.listdir(macos))))
 
     bad_hashes = firmware_hashes(devices_dir)
@@ -611,7 +611,7 @@ def audit_app(app, devices_dir=None, unicorn_uuid=None, lister=None,
     return (sorted(files) if not problems else []), problems
 
 
-def make_zip(dist, files, out, arcroot='digiemu'):
+def make_zip(dist, files, out, arcroot='emutron'):
     """Write `files` (from a clean audit) under arcroot/ in the zip `out`,
     atomically: out.tmp, then os.replace. -> out."""
     if not files:
@@ -627,8 +627,8 @@ def make_zip(dist, files, out, arcroot='digiemu'):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('dist', help='the COLLECT folder, e.g. build-out/dist/digiemu, '
-                    'or the macOS app, dist/digiemu.app')
+    ap.add_argument('dist', help='the COLLECT folder, e.g. build-out/dist/emutron, '
+                    'or the macOS app, dist/emutron.app')
     ap.add_argument('--devices', help='devices/ dir: its firmware hashes are refused')
     ap.add_argument('--unicorn-sha256', help='the patched unicorn.dll hash to require')
     ap.add_argument('--unicorn-source', metavar='DYLIB',
@@ -637,7 +637,7 @@ def main(argv=None):
     ap.add_argument('--require-pyz', action='store_true',
                     help='fail if the exe archives cannot be listed')
     ap.add_argument('--zip', metavar='OUT', help='write OUT.zip if the audit is clean')
-    ap.add_argument('--arcroot', default='digiemu', help='folder name inside the zip')
+    ap.add_argument('--arcroot', default='emutron', help='folder name inside the zip')
     args = ap.parse_args(argv)
     if os.path.basename(os.path.normpath(args.dist)).endswith('.app'):
         if args.zip or args.unicorn_sha256:

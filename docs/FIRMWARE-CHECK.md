@@ -38,13 +38,13 @@ build's .syx, then what to compare it with:
 
 A tick adds the timing measurement. The check runs in its own process
 while you keep using digiemu, and ends with PASS or FAIL and each
-stage's reasons. Its folder, `checks\<time>-<file>\` next to `digiemu.exe`,
+stage's reasons. Its folder, `checks\<time>-<file>\` next to `emutron.exe`,
 keeps `report.json`, `summary.txt`, `check.log` and any screens that differ.
 Each build's work folder (a copy of the firmware, its sections and a card
 image, over a gigabyte) is deleted once that build has been checked, so a
 check needs about 1.5 GB free while it runs, and leaves only the report.
 
-For CI, `digiemu-console.exe --check BUILD.syx [--baseline STOCK.syx]
+For CI, `emutron-console.exe --check BUILD.syx [--baseline STOCK.syx]
 [--timing]` prints the same verdict and exits 0 when the build passes.
 Without `--baseline` it compares with the stock firmware set up in that
 digiemu folder, if there is one.

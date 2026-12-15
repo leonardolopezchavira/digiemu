@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for the macOS app (digiemu.app, Apple silicon).
+"""PyInstaller spec for the macOS app (emutron.app, Apple silicon).
 
 Build it with tools/build-macos.sh, which passes DIGIEMU_VERSION,
 DIGIEMU_UC_SHA256 and, to sign, DIGIEMU_CODESIGN_IDENTITY, runs the
@@ -9,7 +9,7 @@ Unicorn (tools/install-patched-unicorn.sh), capstone and python-rtmidi:
     DIGIEMU_UC_SHA256=<libunicorn.2.dylib's sha256> python -m PyInstaller --noconfirm --clean \\
         --distpath OUT/dist --workpath OUT/work packaging/digiemu-macos.spec
 
-What it makes: dist/digiemu.app. Its one executable is the launcher, the
+What it makes: dist/emutron.app. Its one executable is the launcher, the
 workers (emu.portable starts them as the same program) and, run from a
 Terminal, the command line. The app keeps its data in
 ~/Library/Application Support/digiemu (emu.portable.mac_app_home()), never
@@ -181,21 +181,21 @@ if _lacking:
 
 pyz = PYZ(a.pure)
 
-_icns = os.path.join(SPECPATH, 'digiemu.icns')
+_icns = os.path.join(SPECPATH, 'emutron.icns')
 ICON = _icns if os.path.exists(_icns) else None
 
 exe = EXE(pyz, a.scripts, [('X utf8', None, 'OPTION')],
-          exclude_binaries=True, name='digiemu', debug=False,
+          exclude_binaries=True, name='emutron', debug=False,
           bootloader_ignore_signals=False, strip=False, upx=False,
           console=False, disable_windowed_traceback=False, argv_emulation=False,
           target_arch='arm64', codesign_identity=IDENTITY, entitlements_file=ENTITLEMENTS,
           icon=ICON)
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, upx_exclude=[], name='digiemu')
-app = BUNDLE(coll, name='digiemu.app', icon=ICON, bundle_identifier='io.github.irpina.digiemu',
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, upx_exclude=[], name='emutron')
+app = BUNDLE(coll, name='emutron.app', icon=ICON, bundle_identifier='io.github.irpina.digiemu',
              version=VERSION,
              info_plist={
-                 'CFBundleName': 'digiemu',
-                 'CFBundleDisplayName': 'digiemu',
+                 'CFBundleName': 'emutron',
+                 'CFBundleDisplayName': 'emutron',
                  'CFBundleVersion': VERSION,
                  'LSMinimumSystemVersion': '11.0',
                  'LSApplicationCategoryType': 'public.app-category.music',
