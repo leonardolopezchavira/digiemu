@@ -59,7 +59,7 @@ concurrency:
 jobs:
   build:
     name: windows-build
-    # VS 2022's C++ tools build Unicorn (install-patched-unicorn.ps1 uses the
+    # VS 2022's C++ tools and its clang-cl build Unicorn (install-patched-unicorn.ps1 uses the
     # 'Visual Studio 17 2022' generator).
     runs-on: windows-2022
     timeout-minutes: 60
@@ -76,10 +76,11 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # The release interpreter: v0.1.0 was built on 3.11.
+      # The release interpreter: v0.1.0 to v0.5.0 were built on 3.11; 3.12
+      # runs the emulator's Python side (hooks, pacing, audio) a little faster.
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Version (a tag must match APP_VERSION)
         id: version
@@ -101,7 +102,7 @@ jobs:
       # From source every time: the release carries exactly the patches in
       # this commit. install-patched-unicorn.ps1 checks each patch's SHA-256
       # and Unicorn's pinned commit, then runs emu.unicorn_compat.
-      - name: Patched Unicorn (MSVC)
+      - name: Patched Unicorn (clang-cl)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\install-patched-unicorn.ps1
 
       - name: Build venv (pinned PyInstaller)

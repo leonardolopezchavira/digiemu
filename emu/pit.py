@@ -182,7 +182,8 @@ def mem_reader(m):
         import ctypes
         from unicorn import UcError
         from unicorn.unicorn_py3.unicorn import uclib
-        fn, handle = uclib.uc_mem_read, uc._uch
+        from emu.fastuc import keep_gil
+        fn, handle = keep_gil(uclib.uc_mem_read), uc._uch
         bufs = {}
 
         def read(addr, size):

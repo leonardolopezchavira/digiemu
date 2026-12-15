@@ -15,7 +15,16 @@ the returned activity object is held.
 Called through the Objective-C runtime with ctypes, as emu/audioout.py
 calls AudioToolbox: nothing to install. Anywhere else, or if the call
 fails, begin() returns None and nothing changes.
+
+On Windows begin() keeps the PC and its screen awake while live audio
+plays (SetThreadExecutionState), and the two thread calls raise the thread's priority instead
+(_win_thread_priority): interactive_thread() to ABOVE_NORMAL and
+realtime_thread() to HIGHEST. Not TIME_CRITICAL and not MMCSS: the emulator
+thread is busy almost all the time on a slow PC, and MMCSS drops a thread
+that uses more than its share to the lowest priorities for a part of each
+period. DIGIEMU_WIN_PRIORITY=0 leaves the priorities as they are.
 """
+import os
 import ctypes
 import ctypes.util
 import sys
@@ -34,6 +43,8 @@ def begin(reason='Live audio from an emulated instrument'):
     """Opt this process out of App Nap and timer coalescing. -> the
     activity (kept here for the life of the process), or None where that
     is not macOS or the runtime call failed."""
+    if sys.platform == 'win32':
+        return _win_stay_awake()
     if sys.platform != 'darwin':
         return None
     try:
@@ -86,6 +97,8 @@ def interactive_thread():
     thread, and the Tk main thread, which holds the GIL while it draws.
     Anywhere but macOS, or if the call fails, it changes nothing.
     """
+    if sys.platform == 'win32':
+        return _win_thread_priority(THREAD_PRIORITY_ABOVE_NORMAL)
     if sys.platform != 'darwin':
         return False
     try:
@@ -94,6 +107,48 @@ def interactive_thread():
         fn.restype = ctypes.c_int
         fn.argtypes = [ctypes.c_uint, ctypes.c_int]
         return fn(QOS_CLASS_USER_INTERACTIVE, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+# SetThreadExecutionState flags (winbase.h).
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+
+
+def _win_stay_awake():
+    """Keep Windows from sleeping or turning the screen off while the
+    process plays live audio (until it exits): the idle timers do not see
+    sound, and a laptop went to sleep in the middle of a pattern. -> the
+    previous state (true) if it took, else None."""
+    try:
+        k32 = ctypes.WinDLL('kernel32')
+        k32.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
+        k32.SetThreadExecutionState.restype = ctypes.c_uint32
+        prev = k32.SetThreadExecutionState(
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+    except (OSError, AttributeError):
+        return None
+    return prev or None
+
+
+# SetThreadPriority levels (processthreadsapi.h).
+THREAD_PRIORITY_ABOVE_NORMAL = 1
+THREAD_PRIORITY_HIGHEST = 2
+
+
+def _win_thread_priority(level):
+    """Set the calling thread's Windows priority to `level`. -> True if it
+    took. Off with DIGIEMU_WIN_PRIORITY=0."""
+    if os.environ.get('DIGIEMU_WIN_PRIORITY', '1') == '0':
+        return False
+    try:
+        k32 = ctypes.WinDLL('kernel32')
+        k32.GetCurrentThread.restype = ctypes.c_void_p
+        k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        k32.SetThreadPriority.restype = ctypes.c_int
+        return bool(k32.SetThreadPriority(k32.GetCurrentThread(), level))
     except (OSError, AttributeError):
         return False
 
@@ -119,6 +174,8 @@ def realtime_thread(period_ms=5.0, computation_ms=4.0, constraint_ms=5.0):
     computation for long is put back among the ordinary ones by the kernel
     for a while, which is no worse than interactive_thread().
     """
+    if sys.platform == 'win32':
+        return _win_thread_priority(THREAD_PRIORITY_HIGHEST)
     if sys.platform != 'darwin':
         return False
     try:

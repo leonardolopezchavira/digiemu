@@ -78,6 +78,7 @@ from emu.dtim import Dtims, Timers
 from emu import (audioout, config, controller, device as devices, edma_sw,
                  intfrc, macactivity, midi, modelboard, native, panel,
                  panelin, panelleds, symbols, usbrpc)
+from emu import sampler
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
 from emu.snapshot import _SnapshotUnpickler, save as save_snapshot
@@ -654,6 +655,22 @@ class Emulator(threading.Thread):
         # class is moved to the efficiency cores whenever another app loads
         # the Mac, and the audio drops out (macactivity.interactive_thread).
         macactivity.interactive_thread()
+        # DIGIEMU_PROFILE=1: sample this thread's stack (emu/sampler.py) and
+        # print where its time goes every PROFILE_EVERY_S.
+        self._sampler = sampler.maybe_start()
+        # A thread that needs the GIL back (this one, after every call into
+        # the engine and in every Python hook) waits until the holder lets
+        # go, which a busy thread does only every switch interval (5 ms by
+        # default). Measured on a 4-core Windows laptop, that wait was a
+        # third of this thread's time. A shorter interval caps it.
+        # DIGIEMU_SWITCH_MS sets it; 0 leaves Python's default.
+        try:
+            switch_ms = float(os.environ.get('DIGIEMU_SWITCH_MS', '0.5'))
+        except ValueError:
+            switch_ms = 0.5
+        if switch_ms > 0:
+            sys.setswitchinterval(switch_ms / 1000.0)
+        self._sampler_t = time.time()
         try:
             self._run()
         except BaseException as exc:                    # noqa: BLE001
@@ -862,6 +879,8 @@ class Emulator(threading.Thread):
                 if dsp is not None and self.audio_live:
                     dsp.start_thread()
                     dsp.attach_dma(ev['edma_sw_bank'])
+                    self._dsp_stats = [dsp, time.time(), dsp.wall,
+                                       dsp.waited]
             else:
                 self.audio_live = False
             if self.midi_out is not None:
@@ -1778,6 +1797,33 @@ class Emulator(threading.Thread):
                  s['source'], s['panel_lit'] if s['source'] == 'panel'
                  else s['px'], s['wall_ips'] / 1e6, 100.0 * s['real'],
                  note), flush=True)
+        self._report_dsp()
+        smp = getattr(self, '_sampler', None)
+        if smp is not None and time.time() - self._sampler_t >= \
+                self.PROFILE_EVERY_S:
+            self._sampler_t = time.time()
+            smp.report()
+
+    PROFILE_EVERY_S = 30.0
+
+    def _report_dsp(self):
+        """The Digitone's two threads since the last report: how busy the
+        DSP's render thread was, and how long the emulator thread waited
+        for it (the main CPU cannot move on until a render is done). A busy
+        DSP thread and a long wait mean the DSP is the bottleneck; a short
+        wait means the main CPU is."""
+        st = getattr(self, '_dsp_stats', None)
+        if not st:
+            return
+        dsp, t0, wall0, waited0 = st
+        now = time.time()
+        span = now - t0
+        if span <= 0:
+            return
+        print('[gui] dsp thread busy %.0f%%, emulator thread waited %.0f%%'
+              % (100.0 * (dsp.wall - wall0) / span,
+                 100.0 * (dsp.waited - waited0) / span), flush=True)
+        st[1:] = [now, dsp.wall, dsp.waited]
 
 
 class Controls(tk.Frame):
