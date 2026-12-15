@@ -25,9 +25,9 @@ pages:
 This repository does not contain Elektron code. Elektron does not approve or
 support this project.
 
-**NOTE:** We did all of the work and all of the tests on an Apple silicon
-Mac (an M1 MacBook Air). We did not do tests on Windows. For the parts that
-can work on Windows, refer to [Windows](#windows).
+**NOTE:** We did most of the work and the tests on an Apple silicon Mac (an
+M1 MacBook Air). We did a test of the Windows zip on one laptop. For the
+results, refer to [Windows](#windows).
 
 ## Status of each machine
 
@@ -350,18 +350,46 @@ If you use git, do these steps:
 
 ## Windows
 
-We did not do tests on Windows. From the code, we expect these results:
+We did a test of the Windows zip on one laptop: a Lenovo T480 with an Intel
+Core i7-8550U, 16 GB of memory and Windows 11 (14 December 2026).
 
-- **These parts can work on Windows:**
-  - The windows (layouts, cases, legends, LEDs and knob push)
-  - The controller window and the BeatStep Pro layout
-  - The faster controller input
-  - The clean first boot
-  - The speed changes in the patched Unicorn engine, which
-    `tools\install-patched-unicorn.ps1` builds
+- **Results on that laptop:**
+  - The Model:Cycles plays correctly.
+  - The Digitone plays at 93 to 97% of real time when the laptop is on
+    mains power. This is not sufficient: you hear clicks. On battery power
+    it plays at 25 to 37% of real time. Use a faster PC for the Digitone.
+  - Smart App Control blocks the app because the app has no code
+    signature. To use the app, set Smart App Control to off in Windows
+    Security. You possibly cannot set it to on again.
+- **Changes for Windows in this fork:**
+  - The Unicorn engine is compiled with clang-cl (`-O3`), not with
+    Microsoft's compiler. `tools\install-patched-unicorn.ps1 -Compiler msvc`
+    gives the old build.
+  - The emulator, DSP and window threads get a higher priority.
+    `DIGIEMU_WIN_PRIORITY=0` stops this.
+  - Windows does not go to sleep and does not turn off the screen while
+    live audio plays.
+  - Short calls into the engine keep the Python lock (GIL), and the lock
+    changes threads after 0.5 ms. This also applies on a Mac.
+    `DIGIEMU_KEEP_GIL=0` and `DIGIEMU_SWITCH_MS=0` stop this.
+  - The Windows app uses Python 3.12.
+  - Live audio uses WinMM. `DIGIEMU_AUDIO_API=wasapi` uses WASAPI. On the
+    test laptop, WASAPI gave more dropouts.
+- **Tools to find slow parts:**
+  - The panel log of a Digitone shows how much the DSP thread works and
+    how long the emulator thread waits for it.
+  - `DIGIEMU_PROFILE=1` writes the functions that use the most time of the
+    emulator thread to the panel log, one time each 30 seconds.
+- **To set an environment variable**, make a `.bat` file in the folder of
+  `digiemu.exe`, for example:
+
+  ```
+  set DIGIEMU_LIVE_MS=60
+  start "" "%~dp0digiemu.exe"
+  ```
+
 - **These parts work only on a Mac:**
   - The 40 ms audio delay (Windows uses 80 ms)
-  - The settings for the performance cores and the real-time thread
   - Transfer. The USB port is a virtual MIDI port. Windows cannot make a
     virtual port without a loopback driver, for example loopMIDI.
   - The installer and the launchers
