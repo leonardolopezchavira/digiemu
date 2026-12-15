@@ -36,7 +36,7 @@ Model:Samples OS 1.13, SHA-256
 - **The Windows app.** Bring your own `.syx`. It identifies the device and
   version from the file's header, sets up in about 25 seconds, and saves
   the session when the panel closes. LOAD SAMPLES puts WAV files on the
-  +Drive, and `digiemu-console.exe` does all of it without a window.
+  +Drive, and `emutron-console.exe` does all of it without a window.
 - **The Digitone (mk1).** Boots to its live UI, first run in 25 seconds in
   the app (a blank +Drive, which the firmware's first boot initialises), its
   own window (`emu/dnpanel.py`) with every key, encoder and key LED, and

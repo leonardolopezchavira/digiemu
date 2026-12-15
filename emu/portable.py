@@ -14,7 +14,7 @@ somewhere else and still work (snapshots and sidecars hold hashes, not
 paths). APP_ROOT is dirname(sys.executable) when frozen; in development it
 is --home, else $DIGIEMU_HOME, else <repo>/portable, so running from source
 never scatters firmware copies into the working directory. The macOS app is
-the exception: nothing may be written inside a signed digiemu.app, so there
+the exception: nothing may be written inside a signed emutron.app, so there
 APP_ROOT is ~/Library/Application Support/digiemu (mac_app_home()).
 
 WHY SEPARATE PROCESSES. The launcher never hosts Unicorn. A native crash in
@@ -25,10 +25,10 @@ stamp and outputs verify, so the next run resumes); and the ladder calls
 back into Python on every instruction, which would fight a UI thread for
 the GIL. So the same exe dispatches hidden modes:
 
-    digiemu.exe                              the Tk launcher
-    digiemu.exe --worker first-run <fwdir>   builds; JSON lines on stdout
-    digiemu.exe --worker panel <fwdir>       opens the panel for that folder
-    digiemu.exe --worker check <checkdir>    checks a build (emu.fwcheck)
+    emutron.exe                              the Tk launcher
+    emutron.exe --worker first-run <fwdir>   builds; JSON lines on stdout
+    emutron.exe --worker panel <fwdir>       opens the panel for that folder
+    emutron.exe --worker check <checkdir>    checks a build (emu.fwcheck)
                                              before it goes on a device
 
 `sys.executable -m` does not exist in a frozen exe, so only development

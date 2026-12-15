@@ -83,7 +83,7 @@ case $out/ in "$repo"/*) fail "--out must be outside the repo ($out): dist/ woul
 
 app=$out/dist/emutron.app
 dmg=$out/emutron-macos-arm64-$version.dmg
-exe=$app/Contents/MacOS/digiemu
+exe=$app/Contents/MacOS/emutron
 for v in TCL_LIBRARY TK_LIBRARY LIBUNICORN_PATH LIBCAPSTONE_PATH PYTHONPATH PYTHONHOME DIGIEMU_UC_DLL; do
   unset "$v"
 done
@@ -196,7 +196,7 @@ mkdir -p "$stage"
 ditto "$app" "$stage/emutron.app"
 ln -s /Applications "$stage/Applications"
 for attempt in 1 2 3; do # hdiutil is sometimes "busy" on CI machines
-  if hdiutil create -quiet -volname "digiemu $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
+  if hdiutil create -quiet -volname "emutron $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
     break
   fi
   ((attempt < 3)) || fail 'hdiutil create'

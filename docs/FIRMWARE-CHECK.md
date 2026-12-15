@@ -44,7 +44,7 @@ Each build's work folder (a copy of the firmware, its sections and a card
 image, over a gigabyte) is deleted once that build has been checked, so a
 check needs about 1.5 GB free while it runs, and leaves only the report.
 
-For CI, `digiemu-console.exe --check BUILD.syx [--baseline STOCK.syx]
+For CI, `emutron-console.exe --check BUILD.syx [--baseline STOCK.syx]
 [--timing]` prints the same verdict and exits 0 when the build passes.
 Without `--baseline` it compares with the stock firmware set up in that
 digiemu folder, if there is one.
