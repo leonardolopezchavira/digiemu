@@ -123,6 +123,8 @@ class Machine:
         # call per access (emu/native.py). A no-op on a library without it.
         from emu import native
         native.enable_options(self.uc, native.NO_MEM_EXIT)
+        # raise_vector's frame push in one native call (srtrap off only).
+        self._native_raise = native.raiser(self.uc)
         self.mapped = set()
         # An unmodeled peripheral page is invisible once auto-mapped: reads
         # return 0 and writes vanish, so the firmware looking for hardware
@@ -597,6 +599,15 @@ class Machine:
         # A handler has to be code: in the cached DDR or the SRAM (where the
         # bootstrap runs, emu/bootrom.py); anything else is an empty slot.
         vbr = self.ctlregs.get(0x801, VBR)
+        if self.srtrap is None and not from_instruction:
+            fast = self.__dict__.get('_native_raise')
+            if fast is not None:
+                # The same frame and SR as the Python below, in one call
+                # (patches/unicorn-2.1.4-m68k-digikit-audio.patch); -1 is
+                # a frame page to map first, which only Python can do.
+                r = fast(vbr, vec, -1 if level is None else level)
+                if r >= 0:
+                    return bool(r)
         handler = struct.unpack('>I', self.uc.mem_read(vbr + vec * 4, 4))[0]
         if handler == 0 or not (handler < 0x48000000
                                 or 0x80000000 <= handler < 0x80010000):

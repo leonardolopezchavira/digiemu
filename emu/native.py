@@ -148,6 +148,20 @@ _options_supported = _fn('uc_digikit_options_supported', ctypes.c_uint32, [])
 _set_options = _fn('uc_digikit_set_options', ctypes.c_int,
                    [ctypes.c_void_p, ctypes.c_uint32])
 
+_audio_version = _fn('uc_digikit_audio_version', ctypes.c_int, [])
+_edma_start = _fn('uc_digikit_edma_start', ctypes.c_int,
+                  [ctypes.c_void_p, ctypes.POINTER(Edma), ctypes.c_int])
+_ssi_minors = _fn('uc_digikit_ssi_minors', ctypes.c_int,
+                  [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                   ctypes.c_int, ctypes.c_int, ctypes.c_char_p,
+                   ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)])
+_raise = _fn('uc_digikit_raise', ctypes.c_int,
+             [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int])
+_irq = _fn('uc_digikit_irq', ctypes.c_int,
+           [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint32)])
+
 NATIVE_RTE = 1
 NO_MEM_EXIT = 2
 NO_HOOK_PC_SYNC = 4
@@ -210,6 +224,78 @@ def idle_available(uc):
     block budget the fast idle credits."""
     return (_idle_add is not None and _idle_size is not None
             and _idle_size() == ctypes.sizeof(Idle) and budget_available(uc))
+
+
+def audio_built():
+    """-> True when the library has the native audio path (the newest
+    patch), switched on or not: the installers rebuild one without it."""
+    return _audio_version is not None and _audio_version() >= 1
+
+
+def audio_available(uc):
+    """-> True when this library has the native audio path
+    (patches/unicorn-2.1.4-m68k-digikit-audio.patch) and it is not switched
+    off with DIGIEMU_NATIVE_AUDIO=0."""
+    import os
+    return (os.environ.get('DIGIEMU_NATIVE_AUDIO', '1') != '0'
+            and _audio_version is not None and _audio_version() >= 1
+            and _handle(uc) is not None and edma_available(uc))
+
+
+def raiser(uc):
+    """-> raise(vbr, vec, level) for Machine.raise_vector's srtrap-off
+    path, done natively (level -1 for a trap), or None. It returns 1 taken,
+    0 an empty slot, -1 'map the frame's page and do it in Python'."""
+    if not audio_available(uc) or _raise is None:
+        return None
+    from emu.fastuc import keep_gil
+    fn = keep_gil(_raise)
+    h = _handle(uc)
+    return lambda vbr, vec, level: fn(h, vbr, vec, level)
+
+
+class NativeAudio:
+    """The native audio-path calls on one engine (see audio_available).
+
+    Each call does what the Python path does in one crossing, with the GIL
+    kept (none calls back into Python). Each returns None, or a negative
+    code, for a case it leaves to Python; the caller then runs its Python.
+    """
+
+    OUT = 1 << 16                     # room for one SSI batch of bytes
+
+    def __init__(self, uc):
+        from emu.fastuc import keep_gil
+        self.h = _handle(uc)
+        self._start = keep_gil(_edma_start)
+        self._minors = keep_gil(_ssi_minors)
+        self._irq = keep_gil(_irq)
+        self._out = ctypes.create_string_buffer(self.OUT)
+        self._moved = ctypes.c_uint32()
+        self._level = ctypes.c_uint32()
+
+    def edma_start(self, edma, channel):
+        """-> 0 run, 1 deferred (map a page first), -1 not handled."""
+        return self._start(self.h, ctypes.byref(edma.state), channel)
+
+    def ssi_minors(self, tcd, n, tx, irq_chan):
+        """-> (flags, bytes moved) or None to run it in Python."""
+        f = self._minors(self.h, tcd, n, 1 if tx else 0, 1 if irq_chan else 0,
+                         self._out, self.OUT, ctypes.byref(self._moved))
+        if f < 0:
+            return None
+        n = self._moved.value
+        return f, (ctypes.string_at(self._out, n) if n else b'')
+
+    def irq(self, vbr, vec, icr, imr, src, respect_mask=True):
+        """-> (taken level or 0 or -1 for 'frame page unmapped', ICR level
+        or 0)."""
+        r = self._irq(self.h, vbr, vec, icr, imr, src,
+                      1 if respect_mask else 0, ctypes.byref(self._level))
+        return r, self._level.value
+
+
+SSI_HALF, SSI_MAJOR, SSI_SG, SSI_INT_MAJOR = 1, 2, 4, 8
 
 
 def options_supported():

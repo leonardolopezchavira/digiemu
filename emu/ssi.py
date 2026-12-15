@@ -40,7 +40,7 @@ from emu.edma import (
     SOFF,
     TCD_BASE,
 )
-from emu.pit import interrupt_level
+from emu.pit import ICR_BASE, IMR_BASE, INTC, interrupt_level
 
 
 CINT = EDMA_BASE + 0x1C
@@ -159,6 +159,14 @@ class Ssi0Dma:
         self.vector170 = 0
         self.vector191 = 0
         self._checkpoint_restored = False
+        # The patched Unicorn's audio path (emu/native.NativeAudio): the
+        # minor loops and the interrupt entries in one call each. Off with
+        # DIGIEMU_NATIVE_AUDIO=0, or on a library without it.
+        from emu import native as _native
+        self._audio = (_native.NativeAudio(machine.uc)
+                       if _native.audio_available(machine.uc) else None)
+        self.native_minors = 0
+        self.native_irqs = 0
 
         machine.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_serq, begin=SERQ, end=SERQ)
         machine.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_cint, begin=CINT, end=CINT)
@@ -366,9 +374,16 @@ class Ssi0Dma:
         _frames_to_event), so the copy is one contiguous run. Anything else
         is run a loop at a time.
         """
-        if n == 1 or channel not in self.enabled:
-            for _ in range(n):
-                self._run_minor(channel, capture_tx)
+        if channel not in self.enabled:
+            return
+        if self._audio is not None and (capture_tx or self.rx_source is None):
+            done = self._audio.ssi_minors(self._tcd(channel), n, capture_tx,
+                                          channel == self.p.tx_chan)
+            if done is not None:
+                self._native_minors(channel, done)
+                return
+        if n == 1:
+            self._run_minor(channel, capture_tx)
             return
         tcd = self._tcd(channel)
         raw = bytes(self.m.uc.mem_read(tcd, 0x20))
@@ -421,6 +436,53 @@ class Ssi0Dma:
                 self.int50_delivered = False
             return
         self._complete_major(channel, source, dest, biter_raw)
+
+    def _native_minors(self, channel, done):
+        """Book what NativeAudio.ssi_minors did, as the Python path would."""
+        from emu.native import SSI_HALF, SSI_INT_MAJOR, SSI_MAJOR, SSI_SG
+        flags, captured = done
+        self.native_minors += 1
+        if captured:
+            self.tx_bytes += len(captured)
+            self.tx_crc32 = zlib.crc32(captured, self.tx_crc32)
+            if self.sink is not None:
+                self.sink(captured)
+        if flags & SSI_HALF:
+            self.half_loops += 1
+            self.int50_asserted = True
+            self.int50_delivered = False
+        if flags & SSI_MAJOR:
+            self.major_loops[channel] += 1
+            if flags & SSI_SG:
+                self.scatter_gathers[channel] += 1
+        if flags & SSI_INT_MAJOR:
+            self.int50_asserted = True
+            self.int50_delivered = False
+
+    def _native_irq(self, vec, respect_mask=True):
+        """Take `vec` natively. -> its level if taken, 0 if not, None to
+        do it in Python (no native path, a raise_vector someone replaced,
+        srtrap on, or a frame page to map first)."""
+        a = self._audio
+        m = self.m
+        if a is None or 'raise_vector' in m.__dict__ \
+                or getattr(m, 'srtrap', None) is not None \
+                or not hasattr(m, 'ctlregs'):
+            return None
+        for base, first in INTC:
+            if first <= vec < first + 64:
+                src = vec - first
+                break
+        else:
+            return 0
+        from emu.harness import VBR
+        r, _icr = a.irq(m.ctlregs.get(0x801, VBR), vec, base + ICR_BASE + src,
+                        base + IMR_BASE, src, respect_mask)
+        if r < 0:
+            return None
+        if r:
+            self.native_irqs += 1
+        return r
 
     def _tcd(self, channel):
         return TCD_BASE + channel * 0x20
@@ -531,6 +593,12 @@ class Ssi0Dma:
     def _deliver_vector170(self):
         if not self.int50_asserted or self.int50_delivered:
             return False
+        level = self._native_irq(self.p.tx_vector)
+        if level is not None:
+            if not level:
+                return False
+            self._vector170_taken(level)
+            return True
         level = interrupt_level(self.m, self.p.tx_vector)
         if level is None:
             return False
@@ -538,18 +606,21 @@ class Ssi0Dma:
         if ((sr >> 8) & 0x07) >= level:
             return False
         if self.m.raise_vector(self.p.tx_vector, level=level):
-            self.int50_delivered = True
-            self.vector170 += 1
-            # The transmit ISR runs above the render's level and ends in the
-            # hooked rte, where the render is taken without the IPL dropping
-            # below its level. So the render window opens here: what waits at
-            # or below the render's level waits until the render returns (or,
-            # if this pass forces no render, until this ISR's rte).
-            render = interrupt_level(self.m, FORCE_VECTOR, respect_mask=False)
-            if render is not None and render <= level:
-                self._render_started(render)
+            self._vector170_taken(level)
             return True
         return False
+
+    def _vector170_taken(self, level):
+        self.int50_delivered = True
+        self.vector170 += 1
+        # The transmit ISR runs above the render's level and ends in the
+        # hooked rte, where the render is taken without the IPL dropping
+        # below its level. So the render window opens here: what waits at
+        # or below the render's level waits until the render returns (or,
+        # if this pass forces no render, until this ISR's rte).
+        render = interrupt_level(self.m, FORCE_VECTOR, respect_mask=False)
+        if render is not None and render <= level:
+            self._render_started(render)
 
     def _on_serq(self, uc, access, address, size, value, user_data):
         if size != 1 or value & 0x80:
@@ -630,6 +701,12 @@ class Ssi0Dma:
         """Retry a software-forced source that the interrupted IPL blocked."""
         if not self.force_asserted or self.force_delivered:
             return False
+        level = self._native_irq(FORCE_VECTOR, respect_mask=False)
+        if level is not None:
+            if level:
+                self.force_delivered = True
+                self.vector191 += 1
+            return bool(level)
         level = interrupt_level(self.m, FORCE_VECTOR, respect_mask=False)
         if level is None:
             return False

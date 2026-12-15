@@ -1,0 +1,263 @@
+diff --git a/uc.c b/uc.c
+index 27d04cf..28379bc 100644
+--- a/uc.c
++++ b/uc.c
+@@ -4211,3 +4211,258 @@ size_t uc_digikit_idle_size(void)
+ {
+     return sizeof(struct uc_digikit_idle);
+ }
++
++/*
++ * digikit native audio path (patches/unicorn-2.1.4-m68k-digikit-audio.patch)
++ *
++ * Three calls the emulator's Python audio path makes thousands of times a
++ * second, each of which was several Python crossings into this library:
++ *
++ *  - uc_digikit_edma_start: an SSRT start of one software eDMA channel
++ *    (emu/edma_sw.py SoftwareBank._on_ssrt), run with the same code as a
++ *    CSR start (dk_transfer) and its DONE shown at once;
++ *  - uc_digikit_ssi_minors: N minor loops of the SSI's transmit or receive
++ *    descriptor in the simple contiguous shape (emu/ssi.py
++ *    Ssi0Dma._run_minors), with the major-loop end (_complete_major);
++ *  - uc_digikit_irq: an interrupt taken through the INTC's ICR and IMR and
++ *    the CPU's mask, with the frame pushed as Machine.raise_vector does with
++ *    srtrap off (emu/pit.py interrupt_level + emu/harness.py raise_vector);
++ *  - uc_digikit_raise: that frame push alone (Machine.raise_vector).
++ *
++ * Each one refuses (returns a negative value, with nothing changed) a case
++ * it does not do exactly as the Python path; the caller then runs Python.
++ */
++
++/* An SSRT start of channel `ch`: START set in its CSR, the transfer run,
++ * and DONE written straight away (the guest's store went to SSRT, not to
++ * the CSR, so nothing will overwrite it).
++ * -> 0 run (or refused: e->refused counts it), 1 deferred (a page must be
++ * mapped first; nothing was moved), -1 not a channel this engine runs. */
++UNICORN_EXPORT
++int uc_digikit_edma_start(uc_engine *uc, struct uc_digikit_edma *e, int ch)
++{
++    uint32_t tcd_addr, csr_addr;
++    uint8_t v[2];
++
++    if (ch < 0 || ch >= DK_CHANNELS || ((e->claimed >> ch) & 1)) {
++        return -1;
++    }
++    tcd_addr = e->tcd_base + ch * 0x20;
++    csr_addr = tcd_addr + DK_CSR;
++    if (uc_mem_read(uc, csr_addr, v, 2) != UC_ERR_OK) {
++        return -1;
++    }
++    dk_put16(v, dk_be16(v) | DK_START);
++    uc_mem_write(uc, csr_addr, v, 2);
++    if (!dk_chain_mapped(uc, e->map_page ? e->map_page : 0x1000, tcd_addr)) {
++        return 1;
++    }
++    dk_transfer(uc, e, ch);
++    if (e->pending[ch]) {
++        dk_put16(v, e->pending[ch]);
++        uc_mem_write(uc, csr_addr, v, 2);
++        e->pending[ch] = 0;
++    }
++    return 0;
++}
++
++#define DK_SSI_HALF 1       /* INT_HALF crossed (transmit channel) */
++#define DK_SSI_MAJOR 2      /* the major loop ended */
++#define DK_SSI_SG 4         /* ...and loaded the next descriptor */
++#define DK_SSI_INT_MAJOR 8  /* ...with INT_MAJOR set (transmit channel) */
++
++/* `n` minor loops of the SSI descriptor at `tcd_addr`, as Ssi0Dma's bulk
++ * path: transmit (tx != 0) reads a contiguous buffer into a fixed register
++ * and copies the bytes moved to `out` (room for `out_len`); receive writes
++ * nothing (no peer supplies the FIFO) and only advances the destination.
++ * `irq_chan` != 0 marks the channel whose half and major interrupts count.
++ * -> DK_SSI_* flags, or -1 with nothing changed: not the simple shape, or
++ * a read failed. *moved gets the bytes copied to `out`. */
++UNICORN_EXPORT
++int uc_digikit_ssi_minors(uc_engine *uc, uint32_t tcd_addr, uint32_t n,
++                          int tx, int irq_chan, uint8_t *out,
++                          uint32_t out_len, uint32_t *moved)
++{
++    uint8_t raw[32], sg[32];
++    uint32_t saddr, nbytes, slast, daddr, dlast, total, citer;
++    uint16_t attr, citer_raw, biter_raw, csr;
++    int16_t soff, doff;
++    int flags = 0;
++
++    *moved = 0;
++    if (!n || uc_mem_read(uc, tcd_addr, raw, 32) != UC_ERR_OK) {
++        return -1;
++    }
++    saddr = dk_be32(raw + 0x00);
++    attr = dk_be16(raw + 0x04);
++    soff = (int16_t)dk_be16(raw + 0x06);
++    nbytes = dk_be32(raw + 0x08);
++    slast = dk_be32(raw + 0x0c);
++    daddr = dk_be32(raw + 0x10);
++    citer_raw = dk_be16(raw + 0x14);
++    doff = (int16_t)dk_be16(raw + 0x16);
++    dlast = dk_be32(raw + 0x18);
++    biter_raw = dk_be16(raw + 0x1c);
++    csr = dk_be16(raw + 0x1e);
++    citer = citer_raw & 0x7fff;
++    if ((citer_raw & 0x8000) || (biter_raw & 0x8000) || (attr & 7) != 2 ||
++        ((attr >> 8) & 7) != 2 || !nbytes || (nbytes % 4) || n > citer) {
++        return -1;
++    }
++    if (tx ? (soff != 4 || doff != 0) : (soff != 0 || doff != 4)) {
++        return -1;
++    }
++    if ((uint64_t)nbytes * n > 0xffffffffu) {
++        return -1;
++    }
++    total = nbytes * n;
++    if (citer == n && (csr & 0x0010)) {
++        /* Scatter-gather at the end: check and fetch the next descriptor
++         * before changing anything, so a refusal leaves no trace. */
++        if ((dlast & 0x1f) || uc_mem_read(uc, dlast, sg, 32) != UC_ERR_OK) {
++            return -1;
++        }
++    }
++    if (tx) {
++        if (total > out_len || uc_mem_read(uc, saddr, out, total) != UC_ERR_OK) {
++            return -1;
++        }
++        *moved = total;
++        saddr += total;
++    } else {
++        daddr += total;
++    }
++    citer -= n;
++    if (citer) {
++        dk_put32(raw + 0x00, saddr);
++        dk_put32(raw + 0x10, daddr);
++        dk_put16(raw + 0x14, (uint16_t)citer);
++        uc_mem_write(uc, tcd_addr, raw, 32);
++        if (irq_chan && (csr & 0x0004)) {
++            uint32_t half = (biter_raw & 0x7fff) / 2;
++            if (citer + n > half && half >= citer) {
++                flags |= DK_SSI_HALF;
++            }
++        }
++        return flags;
++    }
++    /* The major loop's end (Ssi0Dma._complete_major): SLAST, then
++     * scatter-gather or DLAST and CITER from BITER, then INT_MAJOR. */
++    flags |= DK_SSI_MAJOR;
++    saddr += slast;
++    dk_put32(raw + 0x00, saddr);
++    dk_put32(raw + 0x10, daddr);
++    dk_put16(raw + 0x14, 0);
++    uc_mem_write(uc, tcd_addr, raw, 32);
++    if (csr & 0x0010) {
++        uc_mem_write(uc, tcd_addr, sg, 32);
++        flags |= DK_SSI_SG;
++    } else {
++        uint8_t w[4];
++        dk_put32(w, daddr + dlast);
++        uc_mem_write(uc, tcd_addr + 0x10, w, 4);
++        dk_put16(w, biter_raw);
++        uc_mem_write(uc, tcd_addr + 0x14, w, 2);
++    }
++    if (irq_chan && (csr & 0x0002)) {
++        flags |= DK_SSI_INT_MAJOR;
++    }
++    return flags;
++}
++
++/* Enter the handler of `vec` as Machine.raise_vector does with srtrap off:
++ * an 8-byte format-4 frame (vector, the SR as read, the PC) pushed on A7,
++ * then S set and, for an interrupt (`level` 0..7), the IPL raised to it;
++ * `level` < 0 is a trap, which leaves the IPL alone.
++ * -> 1 taken; 0 not (an empty vector slot); -1 the frame's page is not
++ * mapped (nothing changed: the caller maps it and raises in Python). */
++UNICORN_EXPORT
++int uc_digikit_raise(uc_engine *uc, uint32_t vbr, uint32_t vec, int level)
++{
++    uint8_t frame[8];
++    uint32_t sr, a7, pc, handler, sp;
++
++    if (uc_mem_read(uc, vbr + vec * 4, frame, 4) != UC_ERR_OK) {
++        return -1;
++    }
++    handler = dk_be32(frame);
++    if (!dk_handler_ok(handler)) {
++        return 0;
++    }
++    uc_reg_read(uc, UC_M68K_REG_SR, &sr);
++    uc_reg_read(uc, UC_M68K_REG_PC, &pc);
++    uc_reg_read(uc, UC_M68K_REG_A7, &a7);
++    sp = a7 - 8;
++    if (!dk_is_mapped(uc, sp) || !dk_is_mapped(uc, sp + 7)) {
++        return -1;
++    }
++    dk_put16(frame, 0x4000 | ((vec << 2) & 0x0ffc));
++    dk_put16(frame + 2, (uint16_t)sr);
++    dk_put32(frame + 4, pc);
++    if (uc_mem_write(uc, sp, frame, 8) != UC_ERR_OK) {
++        return -1;
++    }
++    uc_reg_write(uc, UC_M68K_REG_A7, &sp);
++    sr |= 0x2000;
++    if (level >= 0) {
++        sr = (sr & ~0x0700u) | ((uint32_t)(level & 7) << 8);
++    }
++    uc_reg_write(uc, UC_M68K_REG_SR, &sr);
++    uc_reg_write(uc, UC_M68K_REG_PC, &handler);
++    return 1;
++}
++
++/* Take interrupt `vec` through the INTC: its level from the ICR byte at
++ * `icr_addr` (0: disabled), its mask bit `src` in the 64-bit IMR at
++ * `imr_addr` unless `respect_mask` is 0, then the CPU's IPL; then
++ * uc_digikit_raise. `level_out` (if not NULL) gets the ICR level whenever
++ * there is one, taken or not.
++ * -> the level taken (1..7); 0 not taken (disabled, masked, held off by the
++ * IPL, or an empty vector slot); -1 the frame's page is not mapped (nothing
++ * changed: the caller maps it and raises in Python). */
++UNICORN_EXPORT
++int uc_digikit_irq(uc_engine *uc, uint32_t vbr, uint32_t vec,
++                   uint32_t icr_addr, uint32_t imr_addr, uint32_t src,
++                   int respect_mask, uint32_t *level_out)
++{
++    uint8_t icr, imr[8];
++    uint32_t sr, lvl;
++    uint64_t mask;
++    int r;
++
++    if (level_out) {
++        *level_out = 0;
++    }
++    if (uc_mem_read(uc, icr_addr, &icr, 1) != UC_ERR_OK) {
++        return 0;
++    }
++    lvl = icr & 7;
++    if (!lvl) {
++        return 0;
++    }
++    if (level_out) {
++        *level_out = lvl;
++    }
++    if (respect_mask) {
++        if (uc_mem_read(uc, imr_addr, imr, 8) != UC_ERR_OK) {
++            return 0;
++        }
++        mask = ((uint64_t)dk_be32(imr) << 32) | dk_be32(imr + 4);
++        if ((mask >> src) & 1) {
++            return 0;
++        }
++    }
++    uc_reg_read(uc, UC_M68K_REG_SR, &sr);
++    if (((sr >> 8) & 7) >= lvl) {
++        return 0;
++    }
++    r = uc_digikit_raise(uc, vbr, vec, (int)lvl);
++    return r > 0 ? (int)lvl : r;
++}
++
++/* 1: this library has the calls above. */
++UNICORN_EXPORT
++int uc_digikit_audio_version(void)
++{
++    return 1;
++}
