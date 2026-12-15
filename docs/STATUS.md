@@ -62,6 +62,10 @@ Model:Samples OS 1.13, SHA-256
     the Digitakt damages its heap
   - Maximum speeds of 3.18 times real time (Model:Cycles), 2.78 times
     (Model:Samples), 2.19 times (Digitone) and 2.7 times (Digitakt)
+  - A native audio path: the audio DMA, the audio port loops and the start
+    of each interrupt run in the patched Unicorn engine. With it, the
+    Digitone plays at real time on a Windows laptop with an Intel Core
+    i7-8550U.
 
   For the table, refer to "Status of each machine" in the README.
 - **Checking a build before it is flashed** (`emu.fwcheck`,
