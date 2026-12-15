@@ -263,6 +263,7 @@ variables before you open a window:
 | `DIGIEMU_NATIVE_TIMER=0` | Runs PIT3 in Python |
 | `DIGIEMU_NATIVE_IDLE=0` | Runs the idle loop in Python |
 | `DIGIEMU_NATIVE_PANEL=0` | Runs the panel scan of the Models in Python |
+| `DIGIEMU_NATIVE_AUDIO=0` | Runs the audio DMA, the SSI loops and the interrupt entry in Python |
 | `DIGIEMU_DSP_TRAMPOLINE=0` | Uses the jump routine of the Digitone DSP |
 | `DIGIEMU_FIRST_BOOT_REBOOT=0` | Starts the machine only one time during the first setup |
 | `DIGIEMU_USB=0` | Does not open the USB MIDI port |

@@ -452,8 +452,11 @@ class SoftwareBank:
         self.before_ssrt = None
         self.after_ssrt = None
         self._native = None
-        # SSRT starts go through Python on either path: the native engine
-        # watches the CSRs only.
+        self._audio = None
+        # SSRT starts go through this Python hook on either path (the native
+        # engine watches the CSRs only), so the DSP link's before/after calls
+        # stay where they are; the transfer itself runs natively when the
+        # library has the audio path (emu/native.NativeAudio).
         machine.uc.hook_add(UC_HOOK_MEM_WRITE, self._on_ssrt,
                             begin=EDMA_SSRT, end=EDMA_SSRT)
         for ch in range(channels):
@@ -481,6 +484,8 @@ class SoftwareBank:
                 and _native.edma_available(machine.uc):
             self._native = _native.NativeEdma(machine.uc, TCD_BASE, MAP_PAGE,
                                               self.claimed)
+            if _native.audio_available(machine.uc):
+                self._audio = _native.NativeAudio(machine.uc)
             return
         # One hook pair over the whole region, not one per CSR: Unicorn walks
         # its hook list on every slow-path access, so 128 tiny hooks made the
@@ -530,6 +535,21 @@ class SoftwareBank:
             return
         if self.before_ssrt is not None:
             self.before_ssrt(channel)
+        if self._audio is not None:
+            # START, the transfer and DONE in one native call; the counts
+            # land in the native state, as for a CSR start.
+            r = self._audio.edma_start(self._native, channel.channel)
+            if r >= 0:
+                self.ssrt_starts += 1
+                if r == 1:
+                    channel._deferred = True
+                    channel.deferred += 1
+                    if channel not in self.pending:
+                        self.pending.append(channel)
+                    return
+                if self.after_ssrt is not None:
+                    self.after_ssrt(channel)
+                return
         channel._w16(CSR, channel._u16(CSR) | CSR_START)
         self.ssrt_starts += 1
         if not channel._mapped():
@@ -574,8 +594,11 @@ class SoftwareBank:
                         channel._apply()
                         did = True
         pending = bytes(e.pending)
-        if pending.strip(b'\0'):
-            for ch in range(64):
+        lead = len(pending) - len(pending.lstrip(b'\0'))
+        if lead < len(pending):
+            # Only the channels between the first and last non-zero entry.
+            last = len(pending.rstrip(b'\0'))
+            for ch in range(lead // 2, (last + 1) // 2):
                 v = e.pending[ch]
                 if v:
                     e.pending[ch] = 0

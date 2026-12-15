@@ -1,6 +1,6 @@
 # Patches
 
-Twelve diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
+Thirteen diffs against [Unicorn Engine](https://github.com/unicorn-engine/unicorn)
 2.1.4, tag commit `8028ec436f2d9376525352dd38ed9ed6b9f6be10`, applied in this
 order, each against the tree with the ones before it applied:
 
@@ -30,6 +30,7 @@ order, each against the tree with the ones before it applied:
 - `unicorn-2.1.4-m68k-digikit-idle.patch` appends to `uc.c`.
 - `unicorn-2.1.4-m68k-digikit-emac-inline.patch` touches
   `qemu/target/m68k/translate.c` and `uc.c`.
+- `unicorn-2.1.4-m68k-digikit-audio.patch` appends to `uc.c`.
 
 The first three are correctness fixes, and the emulator refuses to run
 without them. The next three are speed: they are what make live audio on the
@@ -42,7 +43,7 @@ byte for byte, at about two thirds of the speed. The seventh is a correctness
 fix for aarch64 hosts (Apple silicon, Linux on Arm) and changes nothing on
 others.
 
-The patches from the eighth to the twelfth come from this fork. Their
+The patches from the eighth to the thirteenth come from this fork. Their
 descriptions below are in ASD-STE100 (Simplified Technical English). Each
 patch is optional and makes the emulator faster:
 
@@ -79,6 +80,29 @@ patch is optional and makes the emulator faster:
   (tests/test_native_idle.py).
 - **Twelfth (inline EMAC):** Refer to
   [What the inline EMAC patch changes](#what-the-inline-emac-patch-changes).
+- **Thirteenth (native audio path):** This patch adds four native calls for
+  the audio path. Each call replaces several Python calls into the engine:
+  - `uc_digikit_edma_start` does an SSRT start of a software eDMA channel
+    (`SoftwareBank._on_ssrt` in `emu/edma_sw.py`). On the Digitone, the
+    main CPU uses SSRT to move the DSP data, approximately 3,000 times a
+    second. It uses the same transfer code as a CSR start.
+  - `uc_digikit_ssi_minors` does the minor loops of the SSI transmit or
+    receive descriptor, and the end of the major loop
+    (`Ssi0Dma._run_minors` in `emu/ssi.py`).
+  - `uc_digikit_irq` reads the ICR and the IMR of the INTC, compares the
+    level with the CPU mask, and starts the handler (vectors 170 and 191 of
+    the SSI model).
+  - `uc_digikit_raise` pushes the exception frame and starts the handler,
+    as `Machine.raise_vector` does when srtrap is off. All the products use
+    it.
+
+  Python keeps the counts, the output bytes and the DSP link. If a call
+  cannot do a case in the same way as Python, it changes nothing and Python
+  does the case. To stop the patch, set `DIGIEMU_NATIVE_AUDIO=0`. The
+  memory, the registers, the counts and the audio bytes are the same as
+  with Python (tests/test_native_audio.py). In a test without firmware, an
+  SSRT start went from 7.4 to 1.0 µs, and an SSI step with an interrupt
+  went from 29 to 19 µs (Linux, 2026-12-15).
 
 Everything except the `uc.c` additions is QEMU source vendored inside
 Unicorn. **The patches are

@@ -26,6 +26,7 @@ patches=(
   "$root/patches/unicorn-2.1.4-m68k-digikit-panel.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-idle.patch"
   "$root/patches/unicorn-2.1.4-m68k-digikit-emac-inline.patch"
+  "$root/patches/unicorn-2.1.4-m68k-digikit-audio.patch"
 )
 patch_shas=(
   56de71acf2adbd5ca2f448095478e65e49fd79d378aeb5b5e4217d2c90f52f4e
@@ -40,6 +41,7 @@ patch_shas=(
   cd7c7c3164fe50e956c3bb2ff405931bf9570ad22ae149fc27236e8a625c6f82
   54558f09710cabca0d2e2efed2a02ad171c9cee8bb5cf455b770766d9a9ff592
   e5259b2cd1a56a50c1587b71d02ae7736a882e5fe4334f72e16f734ffc73ade3
+  6af81470e50cdfbebc737aec7f5d2fce4ad8803bfee2380f2581b6d676bed13f
 )
 source=${UNICORN_GIT:-https://github.com/unicorn-engine/unicorn.git}
 python=${PYTHON:-$root/.venv/bin/python}
