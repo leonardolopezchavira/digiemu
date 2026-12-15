@@ -92,7 +92,7 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "version=$v" >> $env:GITHUB_OUTPUT
-          "building digiemu $v"
+          "building emutron $v"
 
       - name: Project venv
         run: |
@@ -120,7 +120,7 @@ jobs:
         run: |
           $v = '${{ steps.version.outputs.version }}'
           $out = "$env:RUNNER_TEMP\out"
-          $zip = "digiemu-win64-$v.zip"
+          $zip = "emutron-win64-$v.zip"
           $h = (Get-FileHash -Algorithm SHA256 -LiteralPath "$out\$zip").Hash.ToLower()
           [IO.File]::WriteAllText("$out\SHA256SUMS.txt", "$h *$zip`n")
           $dll = (Get-FileHash -Algorithm SHA256 -LiteralPath '.venv\Lib\site-packages\unicorn\lib\unicorn.dll').Hash.ToLower()
@@ -131,9 +131,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: digiemu-win64-${{ steps.version.outputs.version }}
+          name: emutron-win64-${{ steps.version.outputs.version }}
           path: |
-            ${{ runner.temp }}/out/digiemu-win64-*.zip
+            ${{ runner.temp }}/out/emutron-win64-*.zip
             ${{ runner.temp }}/out/SHA256SUMS.txt
             ${{ runner.temp }}/out/build-info.txt
           if-no-files-found: error
@@ -179,7 +179,7 @@ jobs:
             v=$(python tools/ci/release_version.py)
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "building digiemu $v"
+          echo "building emutron $v"
 
       - name: Venv (the app's requirements and the pinned build tools)
         run: |
@@ -254,7 +254,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           out="$RUNNER_TEMP/out"
-          dmg="digiemu-macos-arm64-$VERSION.dmg"
+          dmg="emutron-macos-arm64-$VERSION.dmg"
           printf '%s *%s\n' "$(shasum -a 256 "$out/$dmg" | awk '{print $1}')" "$dmg" > "$out/SHA256SUMS.txt"
           lib=$("$RUNNER_TEMP/venv/bin/python" -c 'import os, unicorn; print(os.path.join(os.path.dirname(unicorn.__file__), "lib", "libunicorn.2.dylib"))')
           printf 'unicorn_dylib_sha256=%s\npython=%s\nrunner=%s %s\n' \
@@ -265,9 +265,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: digiemu-macos-arm64-${{ steps.version.outputs.version }}
+          name: emutron-macos-arm64-${{ steps.version.outputs.version }}
           path: |
-            ${{ runner.temp }}/out/digiemu-macos-arm64-*.dmg
+            ${{ runner.temp }}/out/emutron-macos-arm64-*.dmg
             ${{ runner.temp }}/out/SHA256SUMS.txt
             ${{ runner.temp }}/out/build-info.txt
           if-no-files-found: error
@@ -306,12 +306,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: digiemu-win64-${{ needs.build.outputs.version }}
+          name: emutron-win64-${{ needs.build.outputs.version }}
           path: dist/windows
 
       - uses: actions/download-artifact@v8
         with:
-          name: digiemu-macos-arm64-${{ needs.macos-build.outputs.version }}
+          name: emutron-macos-arm64-${{ needs.macos-build.outputs.version }}
           path: dist/macos
 
       - name: Draft the release
@@ -327,8 +327,8 @@ jobs:
             echo "the Windows build is $VERSION but the macOS build is $MAC_VERSION" >&2
             exit 1
           fi
-          zip="dist/windows/digiemu-win64-$VERSION.zip"
-          dmg="dist/macos/digiemu-macos-arm64-$VERSION.dmg"
+          zip="dist/windows/emutron-win64-$VERSION.zip"
+          dmg="dist/macos/emutron-macos-arm64-$VERSION.dmg"
           cat dist/windows/SHA256SUMS.txt dist/macos/SHA256SUMS.txt > dist/SHA256SUMS.txt
           dll=$(sed -n 's/^unicorn_dll_sha256=//p' dist/windows/build-info.txt)
           py=$(sed -n 's/^python=//p' dist/windows/build-info.txt)
@@ -359,7 +359,7 @@ jobs:
             fi
             echo "The macOS app (Apple silicon) is built the same way, with \`tools/build-macos.sh\` on Python $mpy. Its \`libunicorn.2.dylib\` is built from the same sources (SHA-256 \`$dylib\` as built; bundling rewrites and signs it). $how"
             echo
-            echo "**No Elektron firmware is included.** digiemu is not affiliated with or endorsed by Elektron."
+            echo "**No Elektron firmware is included.** emutron is not affiliated with or endorsed by Elektron."
           } > notes.md
           if gh release view "$TAG" --json isDraft --jq .isDraft > draft.txt 2>/dev/null; then
             if [ "$(cat draft.txt)" != true ]; then
@@ -370,6 +370,6 @@ jobs:
             echo "updated the files of draft release $TAG"
           else
             gh release create "$TAG" "$zip" "$dmg" dist/SHA256SUMS.txt \
-              --draft --verify-tag --title "digiemu $VERSION" --notes-file notes.md
+              --draft --verify-tag --title "emutron $VERSION" --notes-file notes.md
             echo "drafted release $TAG"
           fi

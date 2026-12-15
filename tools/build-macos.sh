@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the macOS app, digiemu.app (Apple silicon), into
-# <out>/digiemu-macos-arm64-<version>.dmg.
+# Build the macOS app, emutron.app (Apple silicon), into
+# <out>/emutron-macos-arm64-<version>.dmg.
 #
 #     tools/build-macos.sh --python VENV/bin/python --out DIR [--version x.y.z]
 #                          [--identity ID [--notarize]]
@@ -81,8 +81,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 case $out/ in "$repo"/*) fail "--out must be outside the repo ($out): dist/ would sit next to sections/ and snapshots/" ;; esac
 
-app=$out/dist/digiemu.app
-dmg=$out/digiemu-macos-arm64-$version.dmg
+app=$out/dist/emutron.app
+dmg=$out/emutron-macos-arm64-$version.dmg
 exe=$app/Contents/MacOS/digiemu
 for v in TCL_LIBRARY TK_LIBRARY LIBUNICORN_PATH LIBCAPSTONE_PATH PYTHONPATH PYTHONHOME DIGIEMU_UC_DLL; do
   unset "$v"
@@ -193,7 +193,7 @@ step 'the .dmg'
 stage=$out/dmg
 rm -rf "$stage" "$dmg"
 mkdir -p "$stage"
-ditto "$app" "$stage/digiemu.app"
+ditto "$app" "$stage/emutron.app"
 ln -s /Applications "$stage/Applications"
 for attempt in 1 2 3; do # hdiutil is sometimes "busy" on CI machines
   if hdiutil create -quiet -volname "digiemu $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
@@ -209,10 +209,10 @@ fi
 mnt=$(mktemp -d "$out/mnt.XXXXXX")
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" || fail 'hdiutil attach'
 trap 'hdiutil detach -quiet "$mnt" 2>/dev/null || true' EXIT
-[[ $(ls "$mnt") == $'Applications\ndigiemu.app' ]] || fail "the .dmg holds $(ls "$mnt" | tr '\n' ' ')"
+[[ $(ls "$mnt") == $'Applications\nemutron.app' ]] || fail "the .dmg holds $(ls "$mnt" | tr '\n' ' ')"
 echo '  in the .dmg:'
-audit "$mnt/digiemu.app" || fail 'bundle audit of the app in the .dmg'
-codesign --verify --deep --strict "$mnt/digiemu.app" || fail 'codesign --verify of the app in the .dmg'
+audit "$mnt/emutron.app" || fail 'bundle audit of the app in the .dmg'
+codesign --verify --deep --strict "$mnt/emutron.app" || fail 'codesign --verify of the app in the .dmg'
 hdiutil detach -quiet "$mnt"
 trap - EXIT
 rmdir "$mnt"

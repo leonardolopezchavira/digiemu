@@ -1,4 +1,4 @@
-# Build the portable Windows app, offline, into <Out>\digiemu-win64-<Version>.zip.
+# Build the portable Windows app, offline, into <Out>\emutron-win64-<Version>.zip.
 #
 #     powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-windows.ps1 `
 #         -BuildVenv ..\.venv-build -SitePackagesFrom <site-packages with PyInstaller> `
@@ -35,8 +35,8 @@
 #     code, and every emulation takes that longjmp.
 #     Then pefile (an independent reader) checks both exes: GUARD_CF clear,
 #     the PE checksum right, and PyInstaller's appended archive still readable.
-#  4. The frozen self-test, run by both exes: digiemu-console.exe, and the
-#     windowed digiemu.exe with its output sent to files. It includes an
+#  4. The frozen self-test, run by both exes: emutron-console.exe, and the
+#     windowed emutron.exe with its output sent to files. It includes an
 #     'imports' check of every module the app imports inside functions.
 #     Exit -1073740791 (0xC0000409) during 'unicorn_compat' means the exe
 #     still runs under CFG.
@@ -99,8 +99,8 @@ $Out = (Resolve-Path -LiteralPath $Out).Path
 $BuildVenv = [IO.Path]::GetFullPath($BuildVenv)
 $Py = Join-Path $BuildVenv 'Scripts\python.exe'
 $BvSP = Join-Path $BuildVenv 'Lib\site-packages'
-$Dist = Join-Path $Out 'dist\digiemu'
-$Zip = Join-Path $Out "digiemu-win64-$Version.zip"
+$Dist = Join-Path $Out 'dist\emutron'
+$Zip = Join-Path $Out "emutron-win64-$Version.zip"
 
 if (($BuildVenv + '\').StartsWith($Repo + '\', [StringComparison]::OrdinalIgnoreCase)) {
   Fail "-BuildVenv must be outside the repo ($BuildVenv)"
@@ -230,7 +230,7 @@ try {
 $lines | Where-Object { $_ -match 'WARNING|ERROR|refusing|would be bundled|lacks modules|GUARD_CF|COLLECT did not|Build complete' } | ForEach-Object { Write-Host "  $_" }
 if ($script:rc -ne 0) { Fail "PyInstaller exited $script:rc (log: $log)" }
 if ($lines -match 'tkinter installation is broken') { Fail "PyInstaller dropped tkinter (log: $log)" }
-if (-not (Test-Path -LiteralPath (Join-Path $Dist 'digiemu-console.exe'))) { Fail "no $Dist\digiemu-console.exe" }
+if (-not (Test-Path -LiteralPath (Join-Path $Dist 'emutron-console.exe'))) { Fail "no $Dist\emutron-console.exe" }
 Write-Host "  log: $log"
 Write-Host "  missing-module report: $(Join-Path $Out 'work\digiemu\warn-digiemu.txt')"
 
@@ -243,7 +243,7 @@ import pefile
 from PyInstaller.archive.readers import pkg_archive_contents
 GUARD_CF = 0x4000
 bad = 0
-for name in ('digiemu.exe', 'digiemu-console.exe'):
+for name in ('emutron.exe', 'emutron-console.exe'):
     path = os.path.join(sys.argv[1], name)
     with pefile.PE(path, fast_load=True) as pe:
         dc = pe.OPTIONAL_HEADER.DllCharacteristics
@@ -270,20 +270,20 @@ if ($script:rc -ne 0) { Fail 'an exe still has Control Flow Guard, a wrong PE ch
 # -- 4. frozen self-test ----------------------------------------------------------
 Step 'self-test (frozen)'
 $st = Join-Path $Out 'selftest-console.json'
-$lines = Run (Join-Path $Dist 'digiemu-console.exe') @('--selftest', '--json', $st)
-if ($script:rc -ne 0) { $lines | ForEach-Object { Write-Host "  $_" }; Fail "digiemu-console.exe --selftest exited $script:rc (report: $st)" }
+$lines = Run (Join-Path $Dist 'emutron-console.exe') @('--selftest', '--json', $st)
+if ($script:rc -ne 0) { $lines | ForEach-Object { Write-Host "  $_" }; Fail "emutron-console.exe --selftest exited $script:rc (report: $st)" }
 (Get-Content -LiteralPath $st -Raw -Encoding UTF8 | ConvertFrom-Json).checks |
   ForEach-Object { Write-Host ("    {0,-15} {1}" -f $_.name, $(if ($_.ok) { 'ok' } else { 'FAILED' })) }
-Write-Host "  digiemu-console.exe: ok ($st)"
+Write-Host "  emutron-console.exe: ok ($st)"
 # The windowed exe: PowerShell does not wait for a GUI-subsystem program, so
 # Start-Process -Wait. Its output goes to files, which also keeps it from
 # creating logs\ inside dist.
 $stw = Join-Path $Out 'selftest-windowed.json'
-$p = Start-Process -FilePath (Join-Path $Dist 'digiemu.exe') -Wait -PassThru `
+$p = Start-Process -FilePath (Join-Path $Dist 'emutron.exe') -Wait -PassThru `
   -ArgumentList @('--selftest', '--json', ('"' + $stw + '"')) `
   -RedirectStandardOutput (Join-Path $Out 'selftest-windowed.out') -RedirectStandardError (Join-Path $Out 'selftest-windowed.err')
-if ($p.ExitCode -ne 0) { Fail "digiemu.exe --selftest exited $($p.ExitCode) (report: $stw)" }
-Write-Host "  digiemu.exe: ok ($stw)"
+if ($p.ExitCode -ne 0) { Fail "emutron.exe --selftest exited $($p.ExitCode) (report: $stw)" }
+Write-Host "  emutron.exe: ok ($stw)"
 
 # -- 5. audit and zip ---------------------------------------------------------------
 Step 'audit and zip'

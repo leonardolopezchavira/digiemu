@@ -1,12 +1,16 @@
-# digiemu, with hardware-like Elektron windows and Transfer (a fork)
+# emutron: hardware-like Elektron windows and Transfer (a fork of digiemu)
 
 <!-- Written in ASD-STE100 (Simplified Technical English). -->
 
-This repository is a fork of
+emutron is a fork of
 [elekloader/digiemu](https://github.com/elekloader/digiemu). digiemu is an
 emulator. It runs the firmware of the Elektron Digitakt (mk1), Digitone
 (mk1), Model:Cycles and Model:Samples, and it shows a front panel that you
 can click.
+
+Until version 0.5.1, the name of this fork was also digiemu. In the code,
+the Python modules, the environment variables (`DIGIEMU_...`) and the data
+folders still use the name digiemu.
 
 This README gives only the changes that this fork adds to digiemu. For the
 general guide to digiemu, refer to the upstream README in
@@ -282,12 +286,13 @@ variables before you open a window:
 You need a Mac with Apple silicon (M1 or newer) and your `.syx` files. Do
 these steps:
 
-1. Open [Releases](https://github.com/leonardolopezchavira/digiemu/releases)
-   and download **digiemu-macos-arm64-0.5.0.dmg** (or a newer version).
-2. Open the .dmg file and drag **digiemu** to **Applications**.
-3. Open **digiemu** in Applications.
+1. Open [Releases](https://github.com/leonardolopezchavira/emutron/releases)
+   and download the newest **emutron-macos-arm64-x.y.z.dmg** (version 0.5.1
+   and older: **digiemu-macos-arm64-x.y.z.dmg**).
+2. Open the .dmg file and drag **emutron** to **Applications**.
+3. Open **emutron** in Applications.
 4. If macOS cannot verify the app, open **System Settings > Privacy &
-   Security**. Scroll down and click **Open Anyway** next to "digiemu".
+   Security**. Scroll down and click **Open Anyway** next to "emutron".
    Then confirm. You do this step one time only.
 5. Click **Add firmware** and select a `.syx` file. The setup takes
    approximately one minute for each firmware file.
@@ -298,8 +303,9 @@ the app, and macOS shows the warning in step 4.
 
 The app keeps the firmware folders, the sessions and the logs in
 `~/Library/Application Support/digiemu`. When you replace the app with a
-newer version, these files stay. The upstream digiemu app uses the same
-folder.
+newer version, these files stay. The older digiemu app of this fork and the
+upstream digiemu app use the same folder. If you install emutron, you can
+delete the old digiemu app from Applications.
 
 ### Installation from the source
 
@@ -315,16 +321,16 @@ steps:
 
 1. On this page, click **Code > Download ZIP**.
 2. Open the ZIP file in Downloads.
-3. Move the `digiemu-main` folder to a permanent location, for example
+3. Move the `emutron-main` folder to a permanent location, for example
    Documents.
-4. Open `digiemu-main/tools/macos`.
-5. Double-click **Install digiemu.command**.
+4. Open `emutron-main/tools/macos`.
+5. Double-click **Install emutron.command**.
 6. If macOS cannot verify the file, open **System Settings > Privacy &
    Security**. Scroll down and click **Open Anyway** next to "Install
-   digiemu.command". Then confirm.
+   emutron.command". Then confirm.
 7. If macOS asks you to install the **command line developer tools**, click
    **Install**. When the installation is complete, double-click
-   **Install digiemu.command** again.
+   **Install emutron.command** again.
 8. When the installer asks for the firmware, select your `.syx` files. To
    select more than one file, hold Command and click each file.
 9. Wait until the installer opens the `tools/macos` folder.
@@ -343,7 +349,7 @@ steps again. To add the firmware of a different machine, start the
 installer again.
 
 The +Drives and the sessions are in `portable/firmware`, in the
-`digiemu-main` folder. To keep them safe, make a copy of that folder, or
+`emutron-main` folder. To keep them safe, make a copy of that folder, or
 back up the machine with Transfer.
 
 **NOTE:** To record the MIDI of a machine in a DAW, use the virtual port
@@ -352,8 +358,8 @@ use the "Elektron ..." port. That port is the USB port for Transfer.
 
 If you use git, do these steps:
 
-1. Enter `git clone https://github.com/leonardolopezchavira/digiemu.git`.
-2. Enter `zsh "digiemu/tools/macos/Install digiemu.command"`.
+1. Enter `git clone https://github.com/leonardolopezchavira/emutron.git`.
+2. Enter `zsh "emutron/tools/macos/Install emutron.command"`.
 
 ## Windows
 
@@ -391,11 +397,11 @@ Core i7-8550U, 16 GB of memory and Windows 11 (14 December 2026).
   - `DIGIEMU_PROFILE=1` writes the functions that use the most time of the
     emulator thread to the panel log, one time each 30 seconds.
 - **To set an environment variable**, make a `.bat` file in the folder of
-  `digiemu.exe`, for example:
+  `emutron.exe`, for example:
 
   ```
   set DIGIEMU_LIVE_MS=60
-  start "" "%~dp0digiemu.exe"
+  start "" "%~dp0emutron.exe"
   ```
 
 - **These parts work only on a Mac:**

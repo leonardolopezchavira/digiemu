@@ -38,7 +38,7 @@ build's .syx, then what to compare it with:
 
 A tick adds the timing measurement. The check runs in its own process
 while you keep using digiemu, and ends with PASS or FAIL and each
-stage's reasons. Its folder, `checks\<time>-<file>\` next to `digiemu.exe`,
+stage's reasons. Its folder, `checks\<time>-<file>\` next to `emutron.exe`,
 keeps `report.json`, `summary.txt`, `check.log` and any screens that differ.
 Each build's work folder (a copy of the firmware, its sections and a card
 image, over a gigabyte) is deleted once that build has been checked, so a

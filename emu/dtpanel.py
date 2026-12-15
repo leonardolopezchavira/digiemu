@@ -267,7 +267,7 @@ class DigitaktPanel(tk.Tk):
     # machinery: the emulator thread, input, LEDs, audio and shutdown are
     # shared.
     PRODUCT = 'Digitakt'
-    TITLE = 'digiemu — Digitakt mk1 emulator (unofficial)'
+    TITLE = 'emutron — Digitakt mk1 emulator (unofficial)'
     SUBTITLE = ('Digitakt mk1 emulator · unofficial, not affiliated with '
                 'Elektron')
     BUTTONS = BUTTONS
@@ -410,7 +410,7 @@ class DigitaktPanel(tk.Tk):
         # wordmark or tagline from the hardware.
         # The subtitle sits UNDER the wordmark: beside it, Windows' wider
         # Helvetica ran it into the AUDIO status at x=536.
-        c.create_text(46, 35, text='digiemu', fill=self.WORDMARK_C,
+        c.create_text(46, 35, text='emutron', fill=self.WORDMARK_C,
                       font=('Helvetica', 20, 'bold'), anchor='w')
         c.create_text(48, 60, text=self.SUBTITLE, fill=self.DIM_C,
                       font=('Helvetica', 9), anchor='w')
@@ -1482,7 +1482,7 @@ def load_question(plan, app, limit=12):
     lines += ['', 'The Digitakt only sees new samples after a restart, so '
               'this session is saved and closed first.']
     if app:
-        lines.append('digiemu then rebuilds it with the samples on the '
+        lines.append('emutron then rebuilds it with the samples on the '
                      '+Drive and opens it again, in about 15 seconds.')
     else:
         lines.append('The window closes; rebuild the snapshots to see the '

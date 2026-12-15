@@ -118,6 +118,10 @@ import time
 import traceback
 
 APP_NAME = 'digiemu'
+# The name the app shows. APP_NAME stays 'digiemu': it names the data folders
+# (~/Library/Application Support/digiemu, %LOCALAPPDATA%\digiemu), so the
+# sessions of older versions are kept.
+DISPLAY_NAME = 'emutron'
 APP_VERSION = '0.5.1'
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -365,7 +369,7 @@ def own_folder(fwdir, home=None):
     check_slug(os.path.basename(fwdir))
     base = os.path.normcase(os.path.abspath(firmware_root(home)))
     if os.path.normcase(os.path.dirname(fwdir)) != base:
-        raise FolderError('%s is not a firmware folder of this digiemu' % fwdir)
+        raise FolderError('%s is not a firmware folder of this emutron' % fwdir)
     return fwdir
 
 
@@ -398,7 +402,8 @@ def cli_prefix(home=None):
     elif is_frozen():
         exe = os.path.basename(sys.executable)
         # The windowed digiemu.exe prints nowhere a person would see.
-        prefix = 'digiemu-console.exe' if exe.lower() == 'digiemu.exe' else exe
+        prefix = ('emutron-console.exe' if exe.lower() == 'emutron.exe'
+                  else exe)
     else:
         prefix = 'python -m emu.portable'
     if home:
@@ -650,7 +655,7 @@ class FolderLock:
         except OSError:
             os.close(fd)
             holder = read_lock_info(self.path)
-            raise Busy('This firmware folder is in use by another digiemu '
+            raise Busy('This firmware folder is in use by another emutron '
                        'process%s. Close it first, or wait for it to finish.'
                        % (' (%s)' % holder if holder else ''), holder)
         self.fd = fd
@@ -1270,14 +1275,14 @@ def preflight(fwdir, syx_name, home=None):
     deepest = longest_path(fwdir, syx_name)
     if len(deepest) > MAX_PATH_CHARS:
         errors.append(
-            'The folder path is too long: the deepest file digiemu writes would '
-            'be %d characters, and Windows only guarantees %d. Move the digiemu '
-            'folder somewhere shorter, such as C:\\digiemu.\n\n%s'
+            'The folder path is too long: the deepest file emutron writes would '
+            'be %d characters, and Windows only guarantees %d. Move the emutron '
+            'folder somewhere shorter, such as C:\\emutron.\n\n%s'
             % (len(deepest), MAX_PATH_CHARS, deepest))
     base = app_root(home)
     if not is_writable(firmware_root(home)):
         errors.append(
-            'digiemu cannot write to %s. Move the digiemu folder somewhere you '
+            'emutron cannot write to %s. Move the emutron folder somewhere you '
             'can write to (not Program Files), or use %s.'
             % (base, local_app_home()))
     else:
@@ -1293,10 +1298,10 @@ def preflight(fwdir, syx_name, home=None):
     synced = under_onedrive(base)
     if synced:
         warnings.append(
-            'The digiemu folder is inside OneDrive (%s). The +Drive image is '
+            'The emutron folder is inside OneDrive (%s). The +Drive image is '
             'about 1 GB and changes every session, so OneDrive will keep '
             'uploading it, and a cloud-only copy fails to open offline. A '
-            'folder outside OneDrive, such as C:\\digiemu, is better.' % synced)
+            'folder outside OneDrive, such as C:\\emutron, is better.' % synced)
     return errors, warnings
 
 
@@ -1323,7 +1328,7 @@ def release_summary(rel):
 
 
 def untested_text(rel):
-    return ('%s\n\nThis %s release is not one digiemu has been tested with. An '
+    return ('%s\n\nThis %s release is not one emutron has been tested with. An '
             'official Elektron release for this product will most likely work; '
             'custom or modified firmware may not boot. Setting it up takes '
             'about a minute.' % (release_summary(rel), rel.product))
@@ -1553,7 +1558,7 @@ def _append_log(fwdir, name, text):
 
 
 def _log_header(log, what, paths):
-    log.write('\n=== %s %s  digiemu %s  python %s  %s\n'
+    log.write('\n=== %s %s  emutron %s  python %s  %s\n'
               % (time.strftime('%Y-%m-%d %H:%M:%S'), what, APP_VERSION,
                  sys.version.split()[0], 'frozen' if is_frozen() else 'source'))
     log.write('folder %s\n' % paths.root)
@@ -1992,7 +1997,7 @@ def add_firmware(syx, yes=False, home=None, out=None):
                  % (info['reason'] or st, _rebuild_hint(rel.slug, home)))
             return EXIT_NOT_READY
         if st == BUILDING:
-            _say(out, 'It is being set up by another digiemu process (%s).'
+            _say(out, 'It is being set up by another emutron process (%s).'
                  % info['reason'])
             return EXIT_BUSY
     if rel.status == 'untested' and not yes:
@@ -2332,7 +2337,7 @@ def check_preflight(home=None):
     too little room for one build's work folder."""
     root = checks_root(home)
     if not is_writable(root):
-        return ['digiemu cannot write to %s. Move the digiemu folder somewhere '
+        return ['emutron cannot write to %s. Move the emutron folder somewhere '
                 'you can write to (not Program Files), or use %s.'
                 % (app_root(home), local_app_home())]
     try:
@@ -2474,7 +2479,7 @@ def worker_check(checkdir, proto=None):
         os.environ['PYTHONIOENCODING'] = 'utf-8'
         os.chdir(root)
         with _session_output(os.path.join(root, CHECK_LOG)) as log:
-            log.write('\n=== %s firmware check  digiemu %s  python %s  %s\n'
+            log.write('\n=== %s firmware check  emutron %s  python %s  %s\n'
                       % (time.strftime('%Y-%m-%d %H:%M:%S'), APP_VERSION,
                          sys.version.split()[0],
                          'frozen' if is_frozen() else 'source'))
@@ -2677,7 +2682,7 @@ class BuildDialog:
         ttk.Label(body, textvariable=self.step_var,
                   font=('Segoe UI', 11, 'bold')).pack(anchor='w')
         ttk.Label(body, wraplength=520, justify='left', text=(
-            'digiemu runs the firmware\'s own first boot once, which takes '
+            'emutron runs the firmware\'s own first boot once, which takes '
             'about a minute. Cancelling keeps the work done so far; the next run '
             'resumes from there.')).pack(anchor='w', pady=(2, 8))
         self.bar = ttk.Progressbar(body, maximum=1000, length=520,
@@ -2839,8 +2844,8 @@ class CheckSetupDialog:
                   font=('Segoe UI', 11, 'bold')).pack(anchor='w')
         ttk.Label(body, text='%s %s, %s' % (
             rel.product, rel.version,
-            'a release digiemu knows' if rel.status != 'untested'
-            else 'not a release digiemu knows (custom or modified)')
+            'a release emutron knows' if rel.status != 'untested'
+            else 'not a release emutron knows (custom or modified)')
                   ).pack(anchor='w')
         ttk.Label(body, wraplength=520, justify='left',
                   text=CHECK_INTRO).pack(anchor='w', pady=(6, 10))
@@ -2888,7 +2893,7 @@ class CheckSetupDialog:
         if choice != self.OTHER:
             self.last_choice = choice
         stock = self.baseline()
-        text = 'About %d minutes. You can keep using digiemu meanwhile.' % (
+        text = 'About %d minutes. You can keep using emutron meanwhile.' % (
             check_minutes(self.device, stock is not None,
                           bool(self.timing_var.get())))
         if choice == self.OTHER and stock:
@@ -3098,7 +3103,7 @@ class Launcher:
         self.events = queue.Queue()
         self.selftest = None            # run_selftest's result, once it is in
         self.check_setup = None         # the last Check firmware dialog
-        root.title('digiemu %s' % APP_VERSION)
+        root.title('%s %s' % (DISPLAY_NAME, APP_VERSION))
         root.minsize(640, 320)
         root.report_callback_exception = self._callback_error
         root.protocol('WM_DELETE_WINDOW', self.quit)
@@ -3154,7 +3159,7 @@ class Launcher:
             alt = local_app_home()
             if self.mb.askyesno(
                     'Folder is read-only',
-                    'digiemu keeps its firmware next to the program, but %s '
+                    'emutron keeps its firmware next to the program, but %s '
                     'cannot be written to (Program Files and read-only drives '
                     'are like that).\n\nUse %s instead?' % (base, alt)):
                 self.home = alt
@@ -3163,10 +3168,10 @@ class Launcher:
         if synced:
             self.mb.showwarning(
                 'OneDrive folder',
-                'This digiemu folder is inside OneDrive (%s). Each firmware '
+                'This emutron folder is inside OneDrive (%s). Each firmware '
                 'keeps a ~1 GB +Drive image that changes every session, so '
                 'OneDrive will keep uploading it. A folder outside OneDrive, '
-                'such as C:\\digiemu, works better.' % synced)
+                'such as C:\\emutron, works better.' % synced)
 
     # state
 
@@ -3333,7 +3338,7 @@ class Launcher:
         self.banner.set('Self-test failed: %s' % res.get('message'))
         where = getattr(self.log, 'log_path', None)
         self.mb.showerror(
-            'digiemu self-test failed',
+            'emutron self-test failed',
             '%s\n\nYou can still look at your firmware here, but setting one '
             'up or playing it will probably fail.%s'
             % (res.get('message'), '\n\nDetails are in %s.' % where if where else ''))
@@ -3424,7 +3429,7 @@ class Launcher:
     def _offer_rebuild(self, info):
         if info.get('reason') == INCOMPATIBLE_REASON:
             why = ('The saved state of %s was made by a different build of '
-                   'digiemu, so this version cannot open it.' % info['label'])
+                   'emutron, so this version cannot open it.' % info['label'])
         else:
             why = ('The +Drive image of %s changed since its last saved '
                    'session, so the saved state no longer matches it.'
@@ -3472,7 +3477,7 @@ class Launcher:
                 job.dialog.win.lift()
             else:
                 self.mb.showinfo('Setting up', '%s is being set up by another '
-                                 'digiemu window.' % info['label'])
+                                 'emutron window.' % info['label'])
         elif st == RUNNING:
             self.mb.showinfo('Already open', '%s is already open.' % info['label'])
         elif st == NEEDS_SETUP:
@@ -3629,7 +3634,7 @@ class Launcher:
 def launcher(home=None):
     import tkinter as tk
     log = _launcher_log(home)
-    log.info('launcher start, digiemu %s, root %s', APP_VERSION, app_root(home))
+    log.info('launcher start, emutron %s, root %s', APP_VERSION, app_root(home))
     root = tk.Tk()
     try:
         Launcher(root, home, log)
@@ -3644,7 +3649,7 @@ def launcher(home=None):
 
 def _parser():
     ap = argparse.ArgumentParser(
-        prog=APP_NAME, description='Digitakt, Digitone, Model:Cycles and '
+        prog=DISPLAY_NAME, description='Digitakt, Digitone, Model:Cycles and '
                                    'Model:Samples emulator: the portable '
                                    'app.')
     ap.add_argument('--home', metavar='DIR',

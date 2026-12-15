@@ -7,7 +7,7 @@ dist and zips it through packaging/bundle_guard.py. By hand, from a venv
 that has PyInstaller, unicorn and capstone:
     python -m PyInstaller --noconfirm --clean --distpath OUT/dist --workpath OUT/work packaging/digiemu.spec
 
-What it makes: dist/digiemu/ with digiemu.exe (windowed), digiemu-console.exe
+What it makes: dist/emutron/ with emutron.exe (windowed), emutron-console.exe
 (the same program with a console, for support), and one shared _internal/.
 
 Why each piece is here:
@@ -204,8 +204,8 @@ def _version(fname):
         ffi=vi.FixedFileInfo(filevers=VERSION_TUPLE, prodvers=VERSION_TUPLE),
         kids=[
             vi.StringFileInfo([vi.StringTable('040904B0', [
-                vi.StringStruct('FileDescription', 'digiemu - Digitakt and Digitone emulator (unofficial)'),
-                vi.StringStruct('ProductName', 'digiemu'),
+                vi.StringStruct('FileDescription', 'emutron - Digitakt, Digitone and Model emulator (unofficial)'),
+                vi.StringStruct('ProductName', 'emutron'),
                 vi.StringStruct('FileVersion', VERSION),
                 vi.StringStruct('ProductVersion', VERSION),
                 vi.StringStruct('OriginalFilename', fname),
@@ -215,7 +215,7 @@ def _version(fname):
         ])
 
 
-_ico = os.path.join(SPECPATH, 'digiemu.ico')
+_ico = os.path.join(SPECPATH, 'emutron.ico')
 ICON = _ico if os.path.exists(_ico) else None
 
 
@@ -228,20 +228,20 @@ def _exe(name, console):
                contents_directory='_internal')
 
 
-exe = _exe('digiemu', console=False)
-exe_console = _exe('digiemu-console', console=True)
+exe = _exe('emutron', console=False)
+exe_console = _exe('emutron-console', console=True)
 coll = COLLECT(exe, exe_console, a.binaries, a.datas,
-               strip=False, upx=False, upx_exclude=[], name='digiemu')
+               strip=False, upx=False, upx_exclude=[], name='emutron')
 
 # -- Control Flow Guard off in the finished exes ---------------------------
-# COLLECT has written dist/digiemu by now. PyInstaller's bootloader is built
+# COLLECT has written dist/emutron by now. PyInstaller's bootloader is built
 # with /guard:cf, python.exe is not, and under CFG the emulator cannot run:
 # Unicorn's MSVC setjmp wrapper sets jmp_buf.Frame = 0, and VCRUNTIME140's
 # longjmp fast-fails on that (0xC0000409) when CFG is on. Clear only the
 # GUARD_CF bit and recompute the PE checksum; the archive PyInstaller
 # appended stays byte for byte (bundle_guard.clear_guard_cf has the rest).
 for _name in guard.EXES:
-    _path = os.path.join(DISTPATH, 'digiemu', _name)
+    _path = os.path.join(DISTPATH, 'emutron', _name)
     if not os.path.isfile(_path):
         raise SystemExit('COLLECT did not write %s' % _path)
     print('digiemu.spec: ' + guard.describe_guard_cf(_name, guard.clear_guard_cf(_path)), flush=True)
