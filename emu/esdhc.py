@@ -49,7 +49,7 @@ import mmap
 import os
 import struct
 
-from emu import sparse
+from emu import cardjournal, sparse
 from emu.edma import (
     SERQ,
     TCD_BASE,
@@ -305,6 +305,12 @@ class Card:
         self.path = path
         self._fh = None
         if path:
+            # A flush that stopped part way left its journal: finish it (or
+            # drop it, if it never reached the card) before the card is read.
+            recovered = cardjournal.recover(path)
+            if recovered:
+                print('[card] %s: journal of an unfinished flush %s'
+                      % (path, recovered), flush=True)
             new = not os.path.exists(path) or os.path.getsize(path) == 0
             self._fh = open(path, 'a+b' if new else 'r+b')
             if new:
@@ -458,6 +464,12 @@ class Card:
         # leaves a card whose stamp no longer matches any snapshot, instead
         # of a half-written card that still looks like the old one.
         os.utime(self.path)
+        # All of it goes to the journal first (emu/cardjournal.py): a flush
+        # stopped part way -- a flat battery, a force-quit -- once left a
+        # folder entry on the card without the folder's own list, and the
+        # firmware looped for ever on it. The next open finishes the flush.
+        written = cardjournal.runs(self.overlay)
+        cardjournal.write(self.path, self.erased, written)
         # Only the part of an erase that the file actually covers has to be
         # written: beyond end-of-file the image is sparse and already reads
         # as zero, so a 967 MB erase does not have to allocate 967 MB. On a
@@ -479,16 +491,17 @@ class Card:
                 if zeros is None:
                     zeros = bytes(_ZERO_CHUNK)
                 self.image[a:b] = zeros[:b - a]
-        if self.overlay:
-            need = max(self.overlay) + 1
+        if written:
+            need = written[-1][0] + len(written[-1][1])
             if need > len(self.image):
                 # grow the file (sparse: no zeros written) and remap
                 self.image.close()
                 sparse.extend(self._fh, need)
                 self.image = mmap.mmap(self._fh.fileno(), 0)
-            for offset, value in self.overlay.items():
-                self.image[offset] = value
+            for offset, data in written:
+                self.image[offset:offset + len(data)] = data
         self.image.flush()
+        cardjournal.done(self.path)
         os.utime(self.path)
 
     def close(self):

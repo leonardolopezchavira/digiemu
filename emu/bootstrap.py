@@ -1486,6 +1486,37 @@ def reboot_after_first_boot():
     return os.environ.get('DIGIEMU_FIRST_BOOT_REBOOT', '1') != '0'
 
 
+def repair_card(card, base=None):
+    """Repair the +Drive directories on `card` that the firmware would loop
+    on (a blank or broken directory block, empty indexes, bitmap bits
+    missing): see emu/ekfsformat.py, Ekfs.check_dirs. Copies the card to
+    `<card>.before-repair` first when there is something to repair.
+    -> the problems fixed, [] when the card is sound."""
+    from emu import ekfsformat
+    base = ekfsformat.REGION if base is None else base
+    fs = ekfsformat.Ekfs(card, base)
+    try:
+        problems = fs.check_dirs()
+    finally:
+        fs.close()
+    if not problems:
+        return []
+    backup = '%s.before-repair-%s' % (
+        card, datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    shutil.copy2(card, backup)
+    fs = ekfsformat.Ekfs(card, base, write=True)
+    try:
+        fixed = fs.fix_dirs(problems)
+    finally:
+        fs.close()
+    for p in fixed:
+        print('[card] repaired %s (inode %d): blocks %s, indexes %s, '
+              'bitmaps %s' % (p['path'], p['inode'], p['bad_blocks'] or 'ok',
+                              'ok' if p['indexes_ok'] else 'rebuilt',
+                              'ok' if p['bitmap_ok'] else 'set'), flush=True)
+    return fixed
+
+
 def first_run(paths, progress=None, cancel=None, options=None, _reboot=True):
     """Run every stage that does not verify; -> the gui.snap path.
 
@@ -1600,8 +1631,15 @@ def first_run(paths, progress=None, cancel=None, options=None, _reboot=True):
     # card ---------------------------------------------------------------
     # A product with no sample volume (the Digitone: [card] ekfs = false)
     # gets a blank card, and its own first boot initialises it.
-    from emu import ekfsformat
+    from emu import cardjournal, ekfsformat
     ekfs = getattr(_dev, 'card_ekfs', True)
+    if os.path.exists(paths.card):
+        # A flush of the card that stopped part way (emu/cardjournal.py).
+        recovered = cardjournal.recover(paths.card)
+        if recovered:
+            overall.enter('card')
+            _emitter(overall, 'card')(
+                'note', 'unfinished card write %s' % recovered)
     if not ekfs:
         if os.path.exists(paths.card):
             if 'card' not in stages:
@@ -1682,6 +1720,16 @@ def first_run(paths, progress=None, cancel=None, options=None, _reboot=True):
     # drops the stamps but keeps the card).
     vouched = (isinstance(stages.get('settle'), dict)
                or bool(read_state(paths).get('first_boot')))
+
+    if todo and ekfs and ekfsformat.is_formatted(paths.card):
+        # The cold boot reads the card as it is: repair directories the
+        # firmware would loop on first (ekfsformat.Ekfs.check_dirs).
+        fixed = repair_card(paths.card)
+        if fixed:
+            overall.enter('ladder')
+            _emitter(overall, 'ladder')(
+                'note', 'repaired %d damaged folder(s) on the +Drive: %s'
+                % (len(fixed), ', '.join(p['path'] for p in fixed)))
 
     if todo:
         # A resume.snap continues the previous gui.snap; once that lineage

@@ -44,7 +44,30 @@ def main():
                     help='rebuild every directory index and correct '
                          'directory link counts, for a card written by an '
                          'earlier version of this tool')
+    ap.add_argument('--check-dirs', action='store_true',
+                    help='list directories the firmware would loop on '
+                         '(blank or broken blocks, empty indexes) and stop')
+    ap.add_argument('--fix-dirs', action='store_true',
+                    help='repair what --check-dirs lists')
     a = ap.parse_args()
+
+    if a.check_dirs or a.fix_dirs:
+        fs = Ekfs(a.image, a.base, write=a.fix_dirs)
+        problems = fs.check_dirs()
+        for p in problems:
+            print('  %-40s inode %-5d bad blocks %s, indexes %s, bitmaps %s'
+                  % (p['path'], p['inode'], p['bad_blocks'] or '-',
+                     'ok' if p['indexes_ok'] else 'BAD',
+                     'ok' if p['bitmap_ok'] else 'BAD'))
+        print('%d damaged director%s' % (len(problems),
+                                         'y' if len(problems) == 1 else 'ies'))
+        if a.fix_dirs and problems:
+            fixed = fs.fix_dirs(problems)
+            fs.f.flush()
+            print('repaired %d; now %d damaged'
+                  % (len(fixed), len(fs.check_dirs())))
+        fs.close()
+        return 1 if problems and not a.fix_dirs else 0
 
     if a.format:
         format_image(a.image, a.base)
