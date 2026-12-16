@@ -51,6 +51,22 @@ class CardJournalTest(unittest.TestCase):
         card.close()
         self.assertEqual(self._read(), before)
 
+    def test_part_sector_writes_and_erases_read_back(self):
+        card = Card(path=self.path)
+        card._put(700, b'\x01' * 10)            # inside sector 1
+        card.erase(704, 1100)                    # part of sectors 1 and 2
+        card.write_data(25, 3, b'\x02' * 600)   # sector 3 and part of 4
+        got = card.data_for(18, 0, 4096)
+        want = bytearray(b'\x11' * 4096)
+        want[700:710] = b'\x01' * 10
+        want[704:1100] = bytes(396)
+        want[1536:2136] = b'\x02' * 600
+        self.assertEqual(got, bytes(want))
+        self.assertEqual(card.overlay[700], 1)
+        card.flush()
+        card.close()
+        self.assertEqual(self._read()[:4096], bytes(want))
+
     def test_a_flush_stopped_after_its_journal_is_finished_at_open(self):
         # As if the process stopped after the journal, before the card.
         cardjournal.write(self.path, [(0, 512)], [(1024, b'\xaa' * 512),

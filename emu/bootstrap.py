@@ -1378,7 +1378,9 @@ def cold_boot(paths, progress=None, cancel=None, *, chunk=None, limit=None,
             hex(k): v for k, v in st['task_create_hits'].items()}})
         replace_retry(tmp, paths.cold)
         card = getattr(getattr(m, 'esdhc', None), 'card', None)
-        writes = len(card.overlay) if card is not None else 0
+        writes = 0 if card is None else (
+            card.written_bytes() if hasattr(card, 'written_bytes')
+            else len(card.overlay))
         if card is not None and card.path:
             card.flush()
         emit('note', 'parked at ~%dM instructions, %d tasks, pc=0x%08x'
