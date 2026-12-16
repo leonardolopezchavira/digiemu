@@ -251,3 +251,19 @@ class DeviceFileTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HistoryTest(unittest.TestCase):
+    def test_the_last_messages_are_kept_for_a_stall_report(self):
+        rpc = usbrpc.UsbRpc(0, 0, lambda b: None)
+        big = usbrpc.request(7, bytes([0x46]) + bytes(40000))
+        rpc.put(usbrpc.request(1, usbrpc.PING))
+        rpc.put(big)
+        lines = rpc.state()
+        self.assertIn('1 big messages waiting', lines[0])
+        self.assertIn('seq 1 op 0x01', lines[1])
+        self.assertIn('seq 7 op 0x46, %d bytes' % len(big), lines[2])
+
+    def test_brief_matches_describe_on_the_head(self):
+        msg = usbrpc.request(3, bytes([0x10]) + b'/samples\0')
+        self.assertTrue(usbrpc.brief(msg).startswith('seq 3 op 0x10'))

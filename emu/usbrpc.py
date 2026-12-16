@@ -132,6 +132,10 @@ class UsbRpc:
         self.relabelled = 0
         self._big = collections.deque()          # (stand-in, whole message)
         self.swapped = 0
+        # The last messages each way, always kept (cheap: only a message's
+        # head is decoded), so a stall report can say where an exchange
+        # stopped without DIGIEMU_USB_LOG.
+        self.history = collections.deque(maxlen=HISTORY)
 
     # -- the hooks ------------------------------------------------------------
     def install(self, m):
@@ -150,6 +154,7 @@ class UsbRpc:
             if 0 < n <= 0x10000:
                 out = bytes(uc.mem_read(buf, n))
                 self.replied += len(out)
+                self.history.append(('out', brief(out)))
                 if LOG:
                     _log('out', out)
                 self._reply(out)
@@ -182,6 +187,7 @@ class UsbRpc:
         uc.mem_write(SCRATCH, whole)
         uc.mem_write(sp + 4, struct.pack('>II', SCRATCH, len(whole)))
         self.swapped += 1
+        self.history.append(('big', '%d bytes handed over' % len(whole)))
         if LOG:
             print('[usb] whole message of %d bytes handed over' % len(whole),
                   flush=True)
@@ -191,6 +197,7 @@ class UsbRpc:
         if LOG:
             _log('in ', data)
         data = bytes(data)
+        self.history.append(('in ', brief(data)))
         with self._lock:
             if (len(data) > BIG and len(data) <= SCRATCH_SIZE
                     and data.startswith(HEADER) and data.endswith(b'\xf7')):
@@ -199,6 +206,20 @@ class UsbRpc:
                 data = stand_in
             self._pending.append(data)
             self.received += len(data)
+
+    def state(self):
+        """-> lines on what this port holds now and its last messages,
+        for a stall report."""
+        with self._lock:
+            pending = sum(len(d) for d in self._pending)
+            lines = ['in %d bytes, %d delivered, %d still to deliver '
+                     '(%d queued messages), %d big messages waiting; '
+                     'out %d bytes; %d swapped'
+                     % (self.received, self.delivered,
+                        len(self._buf) + pending, len(self._pending),
+                        len(self._big), self.replied, self.swapped)]
+            lines += ['%s %s' % h for h in self.history]
+        return lines
 
     def attach(self, m, ips):
         self.m, self.ips = m, ips
@@ -316,6 +337,24 @@ def describe(sysex):
     seq = struct.unpack('>H', body[:2])[0]
     return 'seq %d op 0x%02x, %d bytes (%d decoded): %s' % (
         seq, body[4], len(sysex), len(body), body[5:29].hex())
+
+
+HISTORY = 16
+
+
+def brief(sysex):
+    """-> describe() of a message's head only: its size, and for the file
+    protocol its sequence number and opcode. Cheap for a 37 KB block."""
+    sysex = bytes(sysex)
+    if not sysex.startswith(HEADER) or not sysex.endswith(b'\xf7'):
+        return '%d bytes, not the file protocol: %s' % (
+            len(sysex), sysex[:16].hex())
+    body = decode(sysex[len(HEADER):-1][:24])
+    if len(body) < 5:
+        return '%d bytes' % len(sysex)
+    seq = struct.unpack('>H', body[:2])[0]
+    return 'seq %d op 0x%02x, %d bytes: %s' % (
+        seq, body[4], len(sysex), body[5:21].hex())
 
 
 def _log(what, sysex):
