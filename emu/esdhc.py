@@ -387,8 +387,14 @@ class Card:
         """
         if hi <= lo:
             return
-        for key in [k for k in self.overlay if lo <= k < hi]:
-            del self.overlay[key]
+        # Whichever is shorter to walk: the range or the overlay. Walking a
+        # large overlay for every small erase slowed a long Transfer.
+        if hi - lo < len(self.overlay):
+            for key in range(lo, hi):
+                self.overlay.pop(key, None)
+        else:
+            for key in [k for k in self.overlay if lo <= k < hi]:
+                del self.overlay[key]
         merged = []
         for a, b in sorted(self.erased + [(lo, hi)]):
             if merged and a <= merged[-1][1]:
@@ -444,10 +450,10 @@ class Card:
     def flush(self):
         """Fold every overlaid byte into the image file. No-op without a path.
 
-        The overlay is kept: reads prefer it, so this card still reads the
-        same bytes afterwards. Snapshots of a file-backed card do NOT carry it
-        any more -- see Esdhc.checkpoint_state, which empties it once it is on
-        disk.
+        Then the overlay and the erased ranges are emptied: the file holds
+        them, and reads see the file, so this card still reads the same
+        bytes afterwards. Snapshots of a file-backed card do not carry them
+        either (Esdhc.checkpoint_state).
         """
         if not self.path or not (self.overlay or self.erased):
             return
@@ -490,6 +496,13 @@ class Card:
                 b = min(hi, a + _ZERO_CHUNK)
                 if zeros is None:
                     zeros = bytes(_ZERO_CHUNK)
+                # Most of an erase is space that already reads as zeros (a
+                # hole of the sparse file, or erased before). Writing zeros
+                # there allocates it: on a Mac a Model:Samples window took
+                # 8 minutes to close after a large Transfer, writing zeros
+                # over the card's empty space. Reading a hole costs nothing.
+                if self.image[a:b] == zeros[:b - a]:
+                    continue
                 self.image[a:b] = zeros[:b - a]
         if written:
             need = written[-1][0] + len(written[-1][1])
@@ -503,6 +516,10 @@ class Card:
         self.image.flush()
         cardjournal.done(self.path)
         os.utime(self.path)
+        # The file holds all of it now, and reads see the file: keeping them
+        # made every later flush (the session save flushes again) redo it.
+        self.overlay = {}
+        self.erased = []
 
     def close(self):
         """Release the memory map and then the file handle. Safe to repeat.

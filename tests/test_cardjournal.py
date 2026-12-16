@@ -39,6 +39,18 @@ class CardJournalTest(unittest.TestCase):
         self.assertEqual(data[512:1024], b'\x11' * 512)
         self.assertFalse(os.path.exists(cardjournal.journal_path(self.path)))
 
+    def test_a_flush_empties_the_overlay_and_reads_stay_the_same(self):
+        card = Card(path=self.path)
+        card.write_data(25, 2, b'\xaa' * 512)
+        card.erase(0, 4096)
+        card.write_data(25, 0, b'\xcc' * 512)
+        before = card.data_for(18, 0, 8192)
+        card.flush()
+        self.assertEqual((card.overlay, card.erased), ({}, []))
+        self.assertEqual(card.data_for(18, 0, 8192), before)
+        card.close()
+        self.assertEqual(self._read(), before)
+
     def test_a_flush_stopped_after_its_journal_is_finished_at_open(self):
         # As if the process stopped after the journal, before the card.
         cardjournal.write(self.path, [(0, 512)], [(1024, b'\xaa' * 512),
