@@ -245,9 +245,20 @@ CLIPPED = [0]
 def wav_to_sample_gain(data, gain=1.0):
     """A WAV -> a +Drive sample, with the audio multiplied by `gain` before
     it becomes 16-bit (recordings are quieter than the samples)."""
+    info = ek.wav_info(data)
+    if gain == 1.0 and info.tag == 1 and info.bits == 16 \
+            and info.channels == 1:
+        # Copy 16-bit values unchanged (wav_to_sample scales by 32767/32768,
+        # which moves some values by one step).
+        n = info.frames
+        vals = struct.unpack('<%dh' % n, info.pcm[:2 * n])
+        head = bytearray(ek.SAMPLE_HEADER)
+        struct.pack_into('>III', head, 0x04, 2 * n, info.rate, 0)
+        head[0x14] = ek.SAMPLE_BYTE_14
+        return (bytes(head) + struct.pack('>%dh' % n, *vals)
+                + bytes(ek.SAMPLE_TRAILER))
     if gain == 1.0:
         return ek.wav_to_sample(data)[0]
-    info = ek.wav_info(data)
     width = info.bits // 8
     frame = width * info.channels
     out = bytearray(info.frames * 2)

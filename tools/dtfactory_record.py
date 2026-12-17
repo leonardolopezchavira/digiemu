@@ -186,9 +186,10 @@ def main():
         heard = int(tail[-1]) + 1 if len(tail) else 0
         row.update(start=start, heard=heard,
                    peak=float(np.max(np.abs(x[start:start + frames]))))
+        # Many samples fade to silence before their end, so a short "heard"
+        # is normal. A sound that goes on past the length means the slot
+        # holds another sample.
         ok = heard <= frames * (1 + a.tolerance) + 64
-        if heard < frames * (1 - a.tolerance) and frames > 4800:
-            ok = False          # a long sample that ended much too early
         row['ok'] = bool(ok)
         y = x[start:start + frames]
         y = np.concatenate([y, np.zeros(frames - len(y))])

@@ -99,3 +99,12 @@ def test_listing_sizes_get_the_trailer(tmp_path):
     p.write_text('{"files": [{"path": "/factory/a", "hash": "7a3f07f1", '
                  '"size": 322580, "protected": 1}]}')
     assert df.device_sizes(str(p)) == {'/factory/a': (0x7A3F07F1, 322596)}
+
+
+def test_16_bit_at_gain_1_is_copied_exactly():
+    data = struct.pack('<4h', -32768, -1, 1, 32767)
+    wav = (b'RIFF' + struct.pack('<I', 36 + 8) + b'WAVE'
+           + b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 48000, 96000, 2, 16)
+           + b'data' + struct.pack('<I', 8) + data)
+    s = df.wav_to_sample_gain(wav, 1.0)
+    assert struct.unpack_from('>4h', s, 0x40) == (-32768, -1, 1, 32767)
