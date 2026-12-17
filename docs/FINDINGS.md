@@ -4214,6 +4214,8 @@ Read on 2026-12-17 from the MAIN OS image (loaded at 0x40000400), once; not yet 
 - The flush at 0x400d36ac clamps a 4-tick sum to +/-30 wire counts and
   clears the rest.
 - `[[raw_knob]]` in devices/digitakt.toml and emu/rawknob.py divide d0 by
-  encoder_counts at those sites. **[O]** The hook is tested on a bare
-  Unicorn only, not yet in the running name editor.
+  encoder_counts at those sites. Measured on 1.53 in the running name
+  editor (read at 0x400c602e): turns of +1, +1, +1, -1, +3 detents moved
+  1, 1, 1, -1, 3 letters with the hook and 4, 4, 4, -4, 12 without it.
+  **[O]** The other 8 sites install but were not exercised.
 
