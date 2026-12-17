@@ -72,6 +72,16 @@ TABLES = {
 }
 
 
+# The level of a recording made with tools/dtfactory_record.py (track 1
+# neutral, volume and velocity 127, filter type 0, the track's Overbridge
+# channel) against the sample: measured 17 Dec 2026 by playing test tones
+# in the emulator (main out = 0.604 x sample) and comparing the hardware's
+# main out with its track channel (track = 0.3386 x main). The playback
+# inverts the waveform, hence the sign. It varies a little with pitch
+# (4.94 at 270 Hz, 4.62 at 3.7 kHz).
+RECORDING_GAIN = -4.94
+
+
 class Error(Exception):
     pass
 
@@ -229,6 +239,9 @@ def install(area, card):
         os.fsync(f.fileno())
 
 
+CLIPPED = [0]
+
+
 def wav_to_sample_gain(data, gain=1.0):
     """A WAV -> a +Drive sample, with the audio multiplied by `gain` before
     it becomes 16-bit (recordings are quieter than the samples)."""
@@ -255,6 +268,8 @@ def wav_to_sample_gain(data, gain=1.0):
                 v = (info.pcm[p] - 128) / 128.0
             acc += v
         v = int(round(acc / info.channels * gain * 32767.0))
+        if not -32768 <= v <= 32767:
+            CLIPPED[0] += 1
         struct.pack_into('>h', out, 2 * i, max(-32768, min(32767, v)))
     head = bytearray(ek.SAMPLE_HEADER)
     struct.pack_into('>III', head, 0x04, len(out), info.rate, 0)
@@ -283,6 +298,7 @@ def build_from_samples(table, sizes, sample_dir, silence_missing=False,
     """-> (area bytes, report). For each table name, sample_dir holds
     '<path without /factory/>.wav' (a recording, any WAV the +Drive takes)."""
     entries, used, silent = [], 0, []
+    clipped = []
     for path, h in table:
         if path not in sizes:
             raise Error('%s is not in the device listing' % path)
@@ -294,7 +310,10 @@ def build_from_samples(table, sizes, sample_dir, silence_missing=False,
         wav = os.path.join(sample_dir, rel + '.wav') if sample_dir else None
         if wav and os.path.exists(wav):
             with open(wav, 'rb') as f:
+                before = CLIPPED[0]
                 sample = wav_to_sample_gain(f.read(), gain)
+                if CLIPPED[0] > before:
+                    clipped.append((path, CLIPPED[0] - before))
             body = fit_sample(sample, size)
             used += 1
         elif tones:
@@ -307,7 +326,7 @@ def build_from_samples(table, sizes, sample_dir, silence_missing=False,
             raise Error('no recording for %s (%s)' % (path, wav))
         entries.append((h, body))
     return build_area(entries), {'recorded': used, 'silent': len(silent),
-                                 'silent_paths': silent}
+                                 'silent_paths': silent, 'clipped': clipped}
 
 
 def main(argv=None):
@@ -324,8 +343,9 @@ def main(argv=None):
     b.add_argument('--test-tones', action='store_true',
                    help='put a test tone (100 Hz + 10 Hz x entry number) '
                         'where a recording is missing')
-    b.add_argument('--gain', type=float, default=1.0,
-                   help='multiply the recordings by this before 16-bit')
+    b.add_argument('--gain', type=float, default=RECORDING_GAIN,
+                   help='multiply the recordings by this before 16-bit '
+                        '(default %(default)s, for dtfactory_record.py)')
     i = sub.add_parser('install', help='write an area into a card image')
     i.add_argument('--area', required=True)
     i.add_argument('--card', required=True)
@@ -344,6 +364,8 @@ def main(argv=None):
                 f.write(area)
             print('Wrote %s: %d bytes, %d recorded, %d stand-ins'
                   % (a.out, len(area), rep['recorded'], rep['silent']))
+            for path, n in rep['clipped']:
+                print('  clipped %d frames: %s' % (n, path))
         elif a.cmd == 'install':
             with open(a.area, 'rb') as f:
                 area = f.read()

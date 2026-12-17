@@ -37,9 +37,11 @@ DEVICE = 'Digitakt'
 PORT = 'Elektron Digitakt'
 TRACK_CHANNEL = 2          # input index: Main L, Main R, Kick 1, ...
 
-# Track 1 neutral sound: (CC, value). Digitakt mk1 CC map.
+# Track 1 neutral sound: (CC, value). Digitakt mk1 CC map. Play mode (17):
+# 0 reverse, 1 reverse loop, 2 forward loop, 3 forward once (measured in
+# the emulator, 17 Dec 2026).
 NEUTRAL = [
-    (16, 64), (17, 0), (18, 0), (20, 0), (21, 127), (22, 0), (23, 127),
+    (16, 64), (17, 3), (18, 0), (20, 0), (21, 127), (22, 0), (23, 127),
     (70, 0), (71, 127), (72, 127), (73, 127), (74, 127), (75, 0), (77, 64),
     (78, 0), (79, 127), (80, 127), (81, 0), (82, 0), (83, 0), (10, 64),
     (7, 127), (109, 64), (95, 127),
@@ -74,9 +76,13 @@ def onset(x, level):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--list', required=True, help='factory-list.json')
-    ap.add_argument('--folder', required=True,
-                    help='factory folder loaded in the pool, e.g. '
-                         '"/factory/Toolbox/Noise"')
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument('--folder',
+                   help='factory folder loaded in the pool, e.g. '
+                        '"/factory/Toolbox/Noise"')
+    g.add_argument('--paths',
+                   help='text file: the factory path of each pool slot from '
+                        '--first-slot on, one per line')
     ap.add_argument('--first-slot', type=int, required=True,
                     help='pool slot of the folder\'s first sample (1..127)')
     ap.add_argument('--count', type=int, help='only the first N samples')
@@ -95,10 +101,21 @@ def main():
 
     with open(a.list) as f:
         listing = {r['path']: r['size'] for r in json.load(f)['files']}
-    folder = a.folder.rstrip('/')
-    names = [p[len(folder) + 1:] for p in listing
-             if p.startswith(folder + '/') and '/' not in p[len(folder) + 1:]]
-    names = natural_order(names)
+    if a.paths:
+        with open(a.paths) as f:
+            full = [ln.strip() for ln in f if ln.strip()]
+        folder = os.path.commonpath(full) if len(full) > 1 else \
+            os.path.dirname(full[0])
+        names = [p[len(folder) + 1:] for p in full]
+        missing = [p for p in full if p not in listing]
+        if missing:
+            raise SystemExit('not in the listing: %s' % missing[:3])
+    else:
+        folder = a.folder.rstrip('/')
+        names = [p[len(folder) + 1:] for p in listing
+                 if p.startswith(folder + '/')
+                 and '/' not in p[len(folder) + 1:]]
+        names = natural_order(names)
     if a.count:
         names = names[:a.count]
     if not names:
@@ -125,6 +142,7 @@ def main():
 
     for n, v in NEUTRAL + [(76, a.filter_type)]:
         cc(n, v)
+    time.sleep(0.6)
 
     report = []
     k, retry = 0, 0
@@ -135,7 +153,7 @@ def main():
         frames = (size - 64) // 2     # the listing leaves out the trailer
         slot = a.first_slot + k
         cc(SLOT_CC, slot)          # 0 is OFF, 1..127 the pool slots
-        time.sleep(0.2)
+        time.sleep(1.0 if k == 0 else 0.6)   # 200 ms was not always enough
         seconds = frames / RATE + 1.5
         rec = sd.rec(int((seconds + 0.5) * RATE), samplerate=RATE,
                      channels=chans, dtype='float32', device=dev)
