@@ -363,3 +363,22 @@ rpc_entry = 0x400e9d88
 usb_send = 0x400ee5c8
 port_name = "Elektron Digitone"
 release_header = 0x419eaecc
+
+# Screens that read a knob's raw count instead of going through the encoder
+# driver (emu/rawknob.py), on MAIN OS 1.44: each site is the instruction
+# after a call to 0x400dbdb4 (the event's count, times the pushed
+# multiplier; the Digitakt's 0x400c0256), where d0 holds the count. At
+# encoder_counts = 4 a notch moved these four steps; the hook divides d0 by
+# 4. Read on the image: NameView (the name screens, LEVEL/DATA),
+# MultiChoiceWindow (LEVEL/DATA), NoteSetupMenuView (E and F), and the
+# VerticalMenuView family's raw items (LEVEL/DATA). QuickNoteMenuView and
+# ModSetupView read it too, but only for its sign or for zero.
+[[raw_knob]]
+sha256 = "d4f200d04484333d82822db7744e6484d0def8f2db8ddf55ee2b780cc13c9659"
+sites = [
+    0x400e1c56,   # NameView
+    0x400e0e30,   # MultiChoiceWindow
+    0x40063908,   # NoteSetupMenuView, E
+    0x40063922,   # NoteSetupMenuView, F
+    0x400e4c8c,   # VerticalMenuView, an item with its +0x50 flag
+]

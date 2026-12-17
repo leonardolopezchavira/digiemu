@@ -17,6 +17,7 @@ except ImportError:                       # no tkinter: the wheel tests skip
 
 DEVICES = os.path.join(os.path.dirname(__file__), '..', 'devices')
 DIGITAKT_153 = '9bdd44bb6102fb25c143cfab97bc92b7a89c463f795d3112dce89771e29bcc92'
+DIGITONE_144 = 'd4f200d04484333d82822db7744e6484d0def8f2db8ddf55ee2b780cc13c9659'
 NAMEVIEW_SITE = 0x400c60f6          # move.l d0,-(a7), after jsr $400c0256
 STACK = 0x40100000
 
@@ -56,6 +57,11 @@ class HookTest(unittest.TestCase):
         cfg = rawknob.config_for(dt, DIGITAKT_153)
         self.assertIn(NAMEVIEW_SITE, cfg['sites'])
         self.assertIsNone(rawknob.config_for(dt, '0' * 64))
+
+    def test_the_digitone_144_file_names_the_name_editor(self):
+        dn = device.load(os.path.join(DEVICES, 'digitone.toml'))
+        cfg = rawknob.config_for(dn, DIGITONE_144)
+        self.assertIn(0x400e1c56, cfg['sites'])
 
 
 class FakePanel:

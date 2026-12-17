@@ -4218,4 +4218,9 @@ Read on 2026-12-17 from the MAIN OS image (loaded at 0x40000400), once; not yet 
   editor (read at 0x400c602e): turns of +1, +1, +1, -1, +3 detents moved
   1, 1, 1, -1, 3 letters with the hook and 4, 4, 4, -4, 12 without it.
   **[O]** The other 8 sites install but were not exercised.
-
+- Digitone 1.44: the count reader is 0x400dbdb4 (64 absolute references,
+  driver 0x400dbfe6). Raw sites, hooked: 0x400e1c56 (NameView, `move.l
+  d0,-(a7)` before `jsr $400e1b8e`), 0x400e0e30 (MultiChoiceWindow),
+  0x40063908/0x40063922 (NoteSetupMenuView E/F), 0x400e4c8c
+  (VerticalMenuView). Name editor measured: +1,+1,+1,-1,+3 -> 1,1,1,-1,3
+  (4,4,4,-4,12 without). 1.43: not read.
