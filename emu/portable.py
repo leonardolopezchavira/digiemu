@@ -122,7 +122,7 @@ APP_NAME = 'digiemu'
 # (~/Library/Application Support/digiemu, %LOCALAPPDATA%\digiemu), so the
 # sessions of older versions are kept.
 DISPLAY_NAME = 'emutron'
-APP_VERSION = '0.5.3'
+APP_VERSION = '0.5.4'
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

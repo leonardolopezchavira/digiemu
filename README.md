@@ -248,6 +248,14 @@ continuously.
   scratch page, as one message.
 - **Digitakt LEVEL/DATA push:** The window did not send this push. The push
   is on a seventh panel channel (control code 48). The window now sends it.
+- **Knobs in the name screens (Digitakt and Digitone):** One notch moved
+  four letters. Some screens of the firmware use each count of a knob as
+  one step, and the window sends four counts for each notch. The window now
+  divides the count by four on these screens (`[[raw_knob]]` in the device
+  file). One notch now moves one letter.
+- **Trackpad (Digitakt and Digitone on a Mac):** One swipe moved a knob
+  many steps. The window now sends a maximum of one notch for each knob in
+  each 100 ms.
 - **Digitone DSP:** The block budget on the DSP thread did not restore a CPU
   protection setting. This could stop the DSP. The DSP thread now restores
   the setting.
@@ -278,6 +286,8 @@ variables before you open a window:
 | `DIGIEMU_FIRST_BOOT_REBOOT=0` | Starts the machine only one time during the first setup |
 | `DIGIEMU_USB=0` | Does not open the USB MIDI port |
 | `DIGIEMU_USB_LOG=1` | Records all of the USB messages |
+| `DIGIEMU_RAW_KNOB=0` | Sends four counts for each notch on all screens, also the name screens |
+| `DIGIEMU_WHEEL_MS=100` | Sets the minimum time between two trackpad notches on a knob, in ms (0: no limit) |
 
 ## Installation on a Mac
 
