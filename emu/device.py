@@ -82,7 +82,7 @@ class Device:
                  sysex_id=None, os_stream_id=None, card_ekfs=True,
                  panel_kind=None, encoder_counts=1, ddr_bytes=None,
                  ui_card=None, straps=None, pads=None, encoder_labels=None,
-                 container_at=None, usb=None):
+                 container_at=None, usb=None, raw_knob=None):
         self.name = name
         self.short = short
         # [card] ekfs: whether the +Drive carries an ekFS sample volume that
@@ -168,6 +168,10 @@ class Device:
         # [[usb]]: per firmware, where its USB MIDI hooks go and what the
         # port is called (emu/usbrpc.py). Empty: no USB port.
         self.usb = tuple(usb or ())
+        # [[raw_knob]]: per firmware, the instructions after a screen's raw
+        # knob-count read, where emu/rawknob.py divides the count by
+        # encoder_counts. Empty: no such hooks.
+        self.raw_knob = tuple(raw_knob or ())
 
     def __repr__(self):
         return '<Device %s>' % self.name
@@ -281,6 +285,7 @@ def load(path):
         encoder_labels={int(k): str(v) for k, v in
                         panel.get('encoder_labels', {}).items()},
         usb=_usb(raw.get('usb', ()), path),
+        raw_knob=_raw_knob(raw.get('raw_knob', ()), path),
     )
 
 
@@ -300,6 +305,19 @@ def _usb(tables, where):
         except (KeyError, TypeError, ValueError) as exc:
             raise DeviceError('%s: [[usb]] needs sha256, rpc_entry, usb_send '
                               'and port_name (%s)' % (where, exc)) from exc
+    return out
+
+
+def _raw_knob(tables, where):
+    """[[raw_knob]] -> [{'sha256', 'sites': (address, ...)}]."""
+    out = []
+    for t in tables:
+        try:
+            sites = tuple(int(a) for a in t['sites'])
+            out.append({'sha256': str(t['sha256']).lower(), 'sites': sites})
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DeviceError('%s: [[raw_knob]] needs sha256 and a list of '
+                              'sites (%s)' % (where, exc)) from exc
     return out
 
 

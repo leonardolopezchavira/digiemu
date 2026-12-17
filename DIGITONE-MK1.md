@@ -308,6 +308,29 @@ The same two patterns also occur one time each in the Digitakt mk1 1.53
 image (0x400d484c and 0x400d6e1e). Thus the Digitakt also has the port
 ([DIGITAKT-MK1.md](DIGITAKT-MK1.md#the-usb-midi-port-transfer)).
 
+## Knob counts and the mouse wheel
+
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+The Digitone has the same fix as the Digitakt (see DIGITAKT-MK1.md, "Knob
+counts and the mouse wheel"). The window sends each notch as four counts.
+Some screens read the count directly, so one notch moved four steps. For
+example, LEVEL/DATA moved four letters in the name editor.
+
+`[[raw_knob]]` in `devices/digitone.toml` gives the hook sites in MAIN OS
+1.44. At each site, d0 holds the count after a call to 0x400dbdb4. The hook
+divides d0 by 4:
+
+- `NameView` (the name screens): 0x400e1c56
+- `MultiChoiceWindow`: 0x400e0e30
+- `NoteSetupMenuView`, knobs E and F: 0x40063908, 0x40063922
+- `VerticalMenuView`, items with the flag at +0x50: 0x400e4c8c
+
+In the name editor, turns of +1, +1, +1, -1 and +3 notches moved the letter
+1, 1, 1, -1 and 3 steps (4, 4, 4, -4 and 12 without the hook). OS 1.43 does
+not have hook sites yet. The trackpad limit (one notch for each knob in each
+100 ms, `DIGIEMU_WHEEL_MS`) also applies to the Digitone.
+
 ## Known limits
 
 - **Digitone Keys.** Boot argument bit 19 (at 0x402292f0) selects the Keys

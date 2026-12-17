@@ -4190,3 +4190,37 @@ What these sessions did not exercise:
 Since the render is fixed-cost, their effect would be on the tasks, which
 use 1-2% here. Tasks created after the boot's TASK_CREATE capture have no
 recorded stack size and are not in the table.
+
+## Digitakt (mk1) 1.53: screens that read a knob's raw count **[D]**
+
+Read on 2026-12-17 from the MAIN OS image (loaded at 0x40000400), once; not yet re-checked by a second agent.
+
+- The encoder driver is 0x400c0486 (the Digitone 1.43 twin of 0x400dbd72):
+  dead zone at `400c0538 moveq #$18,d0` / `400c0546 bge`; +48 after a step
+  only when config byte 0 is 0 (`400c05b0 tst.b d6` ... `400c05b6 add.l
+  d0,$10(a2)`). Tick 0x400c03cc, registered at 10 Hz.
+- 0x400c0256 returns event+0x10 (the summed wire count) times the normal or
+  the pushed multiplier (`tst.b $14(a0)`, `muls.l (a0),d0`).
+- `NameView` (vtable 0x401b7968, LEVEL/DATA handler 0x400c60ae) calls it with
+  1 and 8 (`400c60e6 pea $8.w`, `400c60ea pea $1.w`, `400c60f0 jsr
+  $400c0256`) and passes d0 straight to 0x400c602e (character index +=
+  delta) at `400c60f6 move.l d0,-(a7)`. No driver, so at 4 counts a notch
+  it moved 4 letters.
+- Other raw callers, d0 = delta at: 0x400c52d0 (MultiChoiceWindow),
+  0x4003f72c/0x4003f74a (NoteSetupMenuView E/F), 0x400c911e
+  (VerticalMenuView, items with +0x50 set), 0x400a7d86/0x400a7dc0/
+  0x400a7e2e/0x400a7e6a (SamplerView A..D). UITestView also reads raw
+  counts; it is not hooked.
+- The flush at 0x400d36ac clamps a 4-tick sum to +/-30 wire counts and
+  clears the rest.
+- `[[raw_knob]]` in devices/digitakt.toml and emu/rawknob.py divide d0 by
+  encoder_counts at those sites. Measured on 1.53 in the running name
+  editor (read at 0x400c602e): turns of +1, +1, +1, -1, +3 detents moved
+  1, 1, 1, -1, 3 letters with the hook and 4, 4, 4, -4, 12 without it.
+  **[O]** The other 8 sites install but were not exercised.
+- Digitone 1.44: the count reader is 0x400dbdb4 (64 absolute references,
+  driver 0x400dbfe6). Raw sites, hooked: 0x400e1c56 (NameView, `move.l
+  d0,-(a7)` before `jsr $400e1b8e`), 0x400e0e30 (MultiChoiceWindow),
+  0x40063908/0x40063922 (NoteSetupMenuView E/F), 0x400e4c8c
+  (VerticalMenuView). Name editor measured: +1,+1,+1,-1,+3 -> 1,1,1,-1,3
+  (4,4,4,-4,12 without). 1.43: not read.
