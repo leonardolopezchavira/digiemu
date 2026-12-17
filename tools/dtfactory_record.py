@@ -52,8 +52,11 @@ SLOT_CC = 19
 def natural_order(names):
     """The +Drive browser's order (emu/ekfsformat.natcmp)."""
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from emu.ekfsformat import name_key
-    return sorted(names, key=name_key)
+    import functools
+    from emu.ekfsformat import natcmp
+    key = functools.cmp_to_key(lambda x, y: natcmp(x.encode('cp1252'),
+                                                   y.encode('cp1252')))
+    return sorted(names, key=key)
 
 
 def write_wav(path, samples):
