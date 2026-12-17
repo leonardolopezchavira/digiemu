@@ -38,7 +38,16 @@ sample is a very close copy, not a proven exact one. The "uncertain" count
 is the number of values further than 0.25 from a whole number; it does not
 catch every wrong value among the first frames. Samples under 400 frames
 (such as single cycles) are skipped: they are over before the start and
-the fade are.
+the fade are. Use --loop for those.
+
+--loop reads takes from "dtfactory_record.py --loop", where the sample
+plays as a loop. The loop repeats with exactly the sample's length and
+nothing is added at the loop point, so after the start the output is
+periodic. Each harmonic is then corrected on its own, with no start or fade
+in the way. The loop does not show where the sample begins or its constant
+offset (the path passes no DC); both are read from the attack of the same
+take. The attack must start from silence, so a take where another sound was
+still playing is refused.
 
 Use it only on recordings made with the recorder's neutral settings and
 filter type 0.
@@ -49,6 +58,8 @@ filter type 0.
 Then build the area with --gain 1:
 
     python -m emu.dtfactory build ... --samples restored/ --gain 1
+
+For single cycles, add --loop to both the recorder and this tool.
 
 Needs numpy.
 """
@@ -153,6 +164,9 @@ CUT = 10.0             # an output frame the recorder cut off as silence
 SHIFTS = range(-4, 5)  # where frame 0 can be, against the recording's start
 # Shorter samples are only start and fade: nothing clean to solve them from.
 SHORTEST = FIRST + EXTRA + FADE
+SETTLED = 1000         # --loop: frames to leave out before the steady part
+ATTACK = 40            # --loop: frames that show the start and the offset
+MISFIT = 2.0           # --loop: largest error of the attack, in 16-bit steps
 
 
 def read_wav(path):
@@ -284,6 +298,52 @@ def restore(rec, frames, matrix=None):
     return best
 
 
+def restore_loop(rec, frames, matrix=None):
+    """A looped take cut at its onset -> the same as restore()."""
+    if matrix is None:
+        matrix = start_matrix()
+    v = remove_poles(rec * (32768.0 / TRACK_TO_MAIN))
+    first = -(-SETTLED // frames) * frames     # a whole number of cycles
+    count = (len(v) - first) // frames
+    if count < 2:
+        raise ValueError('take too short for --loop')
+    cycle = v[first:first + count * frames].reshape(count, frames).mean(0)
+    w = np.exp(-2j * np.pi * np.arange(frames // 2 + 1) / frames)
+    spec = np.fft.rfft(cycle)
+    spec[1:] /= sum(c * w ** (k - AHEAD) for k, c in enumerate(B))[1:]
+    spec[0] = 0
+    x = np.fft.irfft(spec, frames)
+    # All values are whole numbers plus one common offset.
+    x -= np.angle(np.mean(np.exp(2j * np.pi * x))) / (2 * np.pi)
+    best = None
+    for shift in SHIFTS:
+        turned = np.roll(x, -shift)            # if frame 0 is at `shift`
+        # The first two values of v lack the frames the recorder cut off.
+        rows = np.arange(max(-1, 2 - shift), ATTACK)
+        m = matrix[rows + 1]
+        loop = turned[np.arange(m.shape[1]) % frames]
+        diff = v[rows + shift] - m @ loop
+        step = m.sum(1)
+        offset = float(np.round(diff @ step / (step @ step)))
+        error = diff - offset * step
+        # What was cut off must have been nearly silent.
+        m = matrix[:max(0, 1 - shift)]
+        early = m @ (turned[np.arange(m.shape[1]) % frames] + offset)
+        for i in range(len(early)):
+            for k in range(1, min(i + 1, len(A))):
+                early[i] -= A[k] * early[i - k]
+        loud = np.maximum(0, np.abs(early) - CUT)
+        score = float(np.mean(error ** 2) + np.sum(loud ** 2))
+        if best is None or score < best[2]:
+            whole = np.round(turned)
+            best = ((whole + offset).astype(np.int64),
+                    np.abs(turned - whole), score, shift)
+    if best[2] ** 0.5 > MISFIT:
+        raise ValueError('the attack does not fit the loop (error %.0f): was '
+                         'another sound still playing?' % best[2] ** 0.5)
+    return best
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description='Undo the Digitakt playback path in recordings made '
@@ -292,6 +352,9 @@ def main(argv=None):
                     help='recordings from dtfactory_record.py')
     ap.add_argument('--out', required=True, metavar='DIR')
     ap.add_argument('--list', required=True, help='factory-list.json')
+    ap.add_argument('--loop', action='store_true',
+                    help='the recordings were made with the recorder\'s '
+                         '--loop (single-cycle samples)')
     a = ap.parse_args(argv)
     if os.path.realpath(a.src) == os.path.realpath(a.out):
         ap.error('--in and --out must be different folders')
@@ -315,18 +378,22 @@ def main(argv=None):
             failed += 1
             continue
         frames = (listing[path] - 64) // 2
-        if frames < SHORTEST:
-            print('%-44s %7d frames, too short to restore, skipped'
+        if frames < SHORTEST and not a.loop:
+            print('%-44s %7d frames, too short without --loop, skipped'
                   % (rel, frames))
             failed += 1
             continue
         try:
             rec = read_wav(os.path.join(a.src, rel))
+            if a.loop:
+                result = restore_loop(rec, frames, matrix)
+            else:
+                result = restore(rec[:frames], frames, matrix)
         except ValueError as exc:
             print('%-44s %s, skipped' % (rel, exc))
             failed += 1
             continue
-        whole, off, _score, shift = restore(rec[:frames], frames, matrix)
+        whole, off, score, shift = result
         clipped = int(np.sum((whole > 32767) | (whole < -32768)))
         out = np.clip(whole, -32768, 32767)
         write_wav(os.path.join(a.out, rel), out)
@@ -335,7 +402,8 @@ def main(argv=None):
               '(%d in the first %d), starts at %+d'
               % (rel, frames, np.max(np.abs(out)), clipped,
                  np.sum(off > UNSURE), np.sum(off[:first] > UNSURE), first,
-                 shift))
+                 shift)
+              + (', attack error %.2f' % score ** 0.5 if a.loop else ''))
     print('%d restored, %d skipped' % (len(found) - failed, failed))
     return 1 if failed else 0
 

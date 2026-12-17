@@ -145,7 +145,10 @@ def main():
         out.send_message([0xB0, n, v])
         time.sleep(0.01)
 
-    neutral = [(n, 2 if (n == 17 and a.loop) else v) for n, v in NEUTRAL]
+    # With the neutral decay a looped sample never stops. Decay 0 (CC 80)
+    # silences it after the note, so the next take starts from silence.
+    loop = {17: 2, 80: 0} if a.loop else {}
+    neutral = [(n, loop.get(n, v)) for n, v in NEUTRAL]
     for n, v in neutral + [(76, a.filter_type)]:
         cc(n, v)
     time.sleep(0.6)
