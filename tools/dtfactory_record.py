@@ -89,6 +89,11 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--filter-type', type=int, default=0,
                     help='CC 76 value for track 1 (default 0)')
+    ap.add_argument('--loop', action='store_true',
+                    help='play each sample looped (CC 17 = 2) for 1 s and '
+                         'keep 0.8 s from the onset: for single-cycle '
+                         'samples, which are too short to restore from one '
+                         'playback (dtfactory_restore.py --loop)')
     ap.add_argument('--onset', type=float, default=1e-4,
                     help='level where a sample starts (default 1e-4)')
     ap.add_argument('--tolerance', type=float, default=0.05,
@@ -140,7 +145,8 @@ def main():
         out.send_message([0xB0, n, v])
         time.sleep(0.01)
 
-    for n, v in NEUTRAL + [(76, a.filter_type)]:
+    neutral = [(n, 2 if (n == 17 and a.loop) else v) for n, v in NEUTRAL]
+    for n, v in neutral + [(76, a.filter_type)]:
         cc(n, v)
     time.sleep(0.6)
 
@@ -154,7 +160,7 @@ def main():
         slot = a.first_slot + k
         cc(SLOT_CC, slot)          # 0 is OFF, 1..127 the pool slots
         time.sleep(1.0 if k == 0 else 0.6)   # 200 ms was not always enough
-        seconds = frames / RATE + 1.5
+        seconds = 1.0 if a.loop else frames / RATE + 1.5
         rec = sd.rec(int((seconds + 0.5) * RATE), samplerate=RATE,
                      channels=chans, dtype='float32', device=dev)
         time.sleep(0.3)
@@ -174,7 +180,8 @@ def main():
         # The sound's own length: last point above the level, from onset.
         # Overbridge can drop a 4096-frame block without a warning: a run
         # of exact zeros inside the sound. Take it again then.
-        z = (x[start:start + frames] == 0.0).astype(np.int8)
+        keep = int(0.8 * RATE) if a.loop else frames
+        z = (x[start:start + keep] == 0.0).astype(np.int8)
         runs = np.diff(np.concatenate([[0], z, [0]]))
         lens = np.flatnonzero(runs == -1) - np.flatnonzero(runs == 1)
         if len(lens) and lens.max() >= 1024 and retry < 3:
@@ -189,10 +196,10 @@ def main():
         # Many samples fade to silence before their end, so a short "heard"
         # is normal. A sound that goes on past the length means the slot
         # holds another sample.
-        ok = heard <= frames * (1 + a.tolerance) + 64
+        ok = a.loop or heard <= frames * (1 + a.tolerance) + 64
         row['ok'] = bool(ok)
-        y = x[start:start + frames]
-        y = np.concatenate([y, np.zeros(frames - len(y))])
+        y = x[start:start + keep]
+        y = np.concatenate([y, np.zeros(keep - len(y))])
         rel = path[len('/factory/'):]
         write_wav(os.path.join(a.out, rel + '.wav'), y)
         report.append(row)
@@ -203,6 +210,7 @@ def main():
     with open(os.path.join(a.out, 'record-%s.json'
                            % folder.strip('/').replace('/', '_')), 'w') as f:
         json.dump({'folder': folder, 'first_slot': a.first_slot,
+                   'loop': a.loop,
                    'filter_type': a.filter_type, 'rows': report}, f, indent=1)
     bad = [r for r in report if not r.get('ok')]
     print('%d recorded, %d to check' % (len(report) - len(bad), len(bad)))
