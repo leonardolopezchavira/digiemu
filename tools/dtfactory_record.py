@@ -127,12 +127,14 @@ def main():
         cc(n, v)
 
     report = []
-    for k, name in enumerate(names):
+    k, retry = 0, 0
+    while k < len(names):
+        name = names[k]
         path = folder + '/' + name
         size = listing[path]
-        frames = (size - 80) // 2
+        frames = (size - 64) // 2     # the listing leaves out the trailer
         slot = a.first_slot + k
-        cc(SLOT_CC, slot - 1)
+        cc(SLOT_CC, slot)          # 0 is OFF, 1..127 the pool slots
         time.sleep(0.2)
         seconds = frames / RATE + 1.5
         rec = sd.rec(int((seconds + 0.5) * RATE), samplerate=RATE,
@@ -149,8 +151,19 @@ def main():
             row['error'] = 'silent'
             report.append(row)
             print('slot %3d  %-40s SILENT' % (slot, name))
+            k += 1
             continue
         # The sound's own length: last point above the level, from onset.
+        # Overbridge can drop a 4096-frame block without a warning: a run
+        # of exact zeros inside the sound. Take it again then.
+        z = (x[start:start + frames] == 0.0).astype(np.int8)
+        runs = np.diff(np.concatenate([[0], z, [0]]))
+        lens = np.flatnonzero(runs == -1) - np.flatnonzero(runs == 1)
+        if len(lens) and lens.max() >= 1024 and retry < 3:
+            print('slot %3d  %-40s dropout, taking it again' % (slot, name))
+            retry += 1
+            continue
+        retry = 0
         tail = np.flatnonzero(np.abs(x[start:]) > a.onset)
         heard = int(tail[-1]) + 1 if len(tail) else 0
         row.update(start=start, heard=heard,
@@ -167,6 +180,7 @@ def main():
         print('slot %3d  %-40s %7d frames, heard %7d, peak %.3f %s'
               % (slot, name, frames, heard, row['peak'],
                  '' if ok else '  <-- length does not fit: check the order'))
+        k += 1
     with open(os.path.join(a.out, 'record-%s.json'
                            % folder.strip('/').replace('/', '_')), 'w') as f:
         json.dump({'folder': folder, 'first_slot': a.first_slot,

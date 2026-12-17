@@ -92,3 +92,10 @@ def test_gain_scales_before_16_bit():
 def test_tone_has_the_size():
     t = df.test_tone(80 + 2 * 480, 3)
     assert len(t) == 1040 and struct.unpack_from('>I', t, 4)[0] == 960
+
+
+def test_listing_sizes_get_the_trailer(tmp_path):
+    p = tmp_path / 'list.json'
+    p.write_text('{"files": [{"path": "/factory/a", "hash": "7a3f07f1", '
+                 '"size": 322580, "protected": 1}]}')
+    assert df.device_sizes(str(p)) == {'/factory/a': (0x7A3F07F1, 322596)}

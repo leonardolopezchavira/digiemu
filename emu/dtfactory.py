@@ -26,8 +26,11 @@ A file has the same format as a +Drive sample (emu/ekfsformat.py): a
 64-byte header, 16-bit big-endian mono PCM, 16 zero bytes.
 
 The hash in an entry is the table's value (bit 0 clear). The firmware sets
-bit 0 itself. The size must be the size of the real factory file: projects
-and sounds find a sample by its hash and size.
+bit 0 itself. The size in an entry is the whole file, trailer included:
+16 bytes more than the size the Digitakt lists over USB (factory-list.json),
+because the listing leaves out the 16-byte trailer. Projects and sounds find
+a sample by its hash and this size, so it must be exact. A factory sample
+of listed size S has (S - 64) / 2 frames.
 
 The firmware does not check the audio against the hash at start-up (only
 the factory test command #VERIFY_SAMPLES does), so a recording of a
@@ -94,11 +97,18 @@ def firmware_table(image, version='1.53'):
     return rows
 
 
+LISTING_SHORTFALL = ek.SAMPLE_TRAILER   # the USB listing leaves it out
+
+
 def device_sizes(listing):
-    """factory-list.json (from dtfactory_list.py) -> {path: (hash, size)}."""
+    """factory-list.json (from dtfactory_list.py) -> {path: (hash, file
+    size)}. The file size is the listed size + 16 (measured in the
+    emulator 17 Dec 2026: with the listed size the firmware lists every
+    factory file 16 bytes short and plays none of them)."""
     with open(listing) as f:
         rep = json.load(f)
-    return {r['path']: (int(r['hash'], 16), r['size']) for r in rep['files']}
+    return {r['path']: (int(r['hash'], 16), r['size'] + LISTING_SHORTFALL)
+            for r in rep['files']}
 
 
 def fit_sample(sample, size):
