@@ -9,9 +9,10 @@ settings. This tool undoes them:
 - Filter. The path from sample to output is a short linear filter: the
   treble rises by up to 2 dB near 10 kHz and falls above 15 kHz, and very
   low frequencies are cut. The tool applies the exact inverse.
-- Level and polarity. The output is quieter than the sample and upside
-  down. Both are part of the filter's coefficients. The track channel is a
-  fixed fraction of the main output (TRACK_TO_MAIN).
+- Level. The output is quieter than the sample. The filter's coefficients
+  hold the level of the emulator's main output, which is upside down. The
+  track channel over Overbridge is a fixed fraction of that, and the right
+  way up (TRACK_TO_MAIN is negative).
 - Start. The voice starts from silence, so the first 5 frames come out
   weaker than the rest. They have their own measured responses
   (START_V), and the first frames are solved as a set of equations.
@@ -28,7 +29,8 @@ the recorder's neutral settings (filter type 0, volume and velocity 127),
 and captured at 24 bits. The filter was fitted to one noise sample and
 checked on another, which came back exactly except at its very start and
 end. TRACK_TO_MAIN comes from a real Digitakt's Overbridge recordings: at
-this value the restored samples land on whole numbers.
+this value the restored samples land on whole numbers, and with this sign
+their files have the hashes that the OS stores.
 
 What stays uncertain: playback fades out over about the last 140 frames, so
 a sample that still sounds there ends a little early. The first two or
@@ -38,7 +40,7 @@ sample is a very close copy, not a proven exact one. The "uncertain" count
 is the number of values further than 0.25 from a whole number; it does not
 catch every wrong value among the first frames. Samples under 400 frames
 (such as single cycles) are skipped: they are over before the start and
-the fade are. Use --loop for those.
+the fade are. --loop has none of these limits: use it if you can.
 
 --loop reads takes from "dtfactory_record.py --loop", where the sample
 plays as a loop. The loop repeats with exactly the sample's length and
@@ -47,7 +49,11 @@ periodic. Each harmonic is then corrected on its own, with no start or fade
 in the way. The loop does not show where the sample begins or its constant
 offset (the path passes no DC); both are read from the attack of the same
 take. The attack must start from silence, so a take where another sound was
-still playing is refused.
+still playing is refused. On 17 Dec 2026 this gave exact copies of ten
+factory samples from a real Digitakt.
+
+Each restored sample is checked with the hash in the listing, which is the
+OS's own hash of the whole sample file. "EXACT" means that it matches.
 
 Use it only on recordings made with the recorder's neutral settings and
 filter type 0.
@@ -59,7 +65,7 @@ Then build the area with --gain 1:
 
     python -m emu.dtfactory build ... --samples restored/ --gain 1
 
-For single cycles, add --loop to both the recorder and this tool.
+For --loop, add it to both the recorder and this tool.
 
 Needs numpy.
 """
@@ -71,10 +77,13 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from emu import ekfsformat as ek  # noqa: E402
+
 RATE = 48000
 
-# Kick 1 (track 1's Overbridge channel) / main output.
-TRACK_TO_MAIN = 0.3386034
+# Kick 1 (track 1's Overbridge channel) / the emulator's main output.
+TRACK_TO_MAIN = -0.3386034
 
 # The path, sample to main output: y = B(x) with the recursive part A.
 # B[0] looks AHEAD frames ahead in the sample.
@@ -199,6 +208,16 @@ def write_wav(path, values):
                 + b'data' + struct.pack('<I', len(data)) + data)
 
 
+def file_hash(values):
+    """The OS's hash (bit 0 set) of the sample file with these values."""
+    data = np.asarray(values, dtype='>i2').tobytes()
+    head = bytearray(ek.SAMPLE_HEADER)
+    struct.pack_into('>II', head, 0x04, len(data), RATE)
+    head[0x14] = ek.SAMPLE_BYTE_14
+    return ek.ekfs_hash(bytes(head) + data + bytes(ek.SAMPLE_TRAILER),
+                        ek.SAMPLE_HASH_SEED) | 1
+
+
 def remove_poles(y):
     """Undo the recursive part: v[n] = sum A[k] * y[n - k]."""
     return np.convolve(y, A)[:len(y)]
@@ -303,18 +322,22 @@ def restore_loop(rec, frames, matrix=None):
     if matrix is None:
         matrix = start_matrix()
     v = remove_poles(rec * (32768.0 / TRACK_TO_MAIN))
-    first = -(-SETTLED // frames) * frames     # a whole number of cycles
-    count = (len(v) - first) // frames
-    if count < 2:
+    count = (len(v) - SETTLED) // frames
+    if count < 1:
         raise ValueError('take too short for --loop')
-    cycle = v[first:first + count * frames].reshape(count, frames).mean(0)
+    cycle = v[SETTLED:SETTLED + count * frames]
+    cycle = np.roll(cycle.reshape(count, frames).mean(0), SETTLED % frames)
     w = np.exp(-2j * np.pi * np.arange(frames // 2 + 1) / frames)
     spec = np.fft.rfft(cycle)
     spec[1:] /= sum(c * w ** (k - AHEAD) for k, c in enumerate(B))[1:]
     spec[0] = 0
     x = np.fft.irfft(spec, frames)
-    # All values are whole numbers plus one common offset.
-    x -= np.angle(np.mean(np.exp(2j * np.pi * x))) / (2 * np.pi)
+    # All values are whole numbers plus one common offset ...
+    part = x[:1024]
+    x -= np.angle(np.mean(np.exp(2j * np.pi * part))) / (2 * np.pi)
+    # ... and in long samples a slow drift. Two passes: the first finds it.
+    if frames > 2048:
+        x = remove_drift(np.concatenate([x, x]))[frames:]
     best = None
     for shift in SHIFTS:
         turned = np.roll(x, -shift)            # if frame 0 is at `shift`
@@ -359,7 +382,9 @@ def main(argv=None):
     if os.path.realpath(a.src) == os.path.realpath(a.out):
         ap.error('--in and --out must be different folders')
     with open(a.list) as f:
-        listing = {r['path']: r['size'] for r in json.load(f)['files']}
+        rows = json.load(f)['files']
+    listing = {r['path']: r['size'] for r in rows}
+    hashes = {r['path']: int(r['hash'], 16) | 1 for r in rows}
     found = []
     for folder, _dirs, names in os.walk(a.src):
         for name in names:
@@ -370,7 +395,7 @@ def main(argv=None):
         print('no WAV files in %s' % a.src)
         return 1
     matrix = start_matrix()
-    failed = 0
+    failed = exact = 0
     for rel in sorted(found):
         path = '/factory/' + os.path.splitext(rel)[0].replace(os.sep, '/')
         if path not in listing:
@@ -397,14 +422,18 @@ def main(argv=None):
         clipped = int(np.sum((whole > 32767) | (whole < -32768)))
         out = np.clip(whole, -32768, 32767)
         write_wav(os.path.join(a.out, rel), out)
+        match = file_hash(out) == hashes[path]
+        exact += match
         first = min(FIRST, frames)
         print('%-44s %7d frames, peak %5d, clipped %d, uncertain %d '
               '(%d in the first %d), starts at %+d'
               % (rel, frames, np.max(np.abs(out)), clipped,
                  np.sum(off > UNSURE), np.sum(off[:first] > UNSURE), first,
                  shift)
-              + (', attack error %.2f' % score ** 0.5 if a.loop else ''))
-    print('%d restored, %d skipped' % (len(found) - failed, failed))
+              + (', attack error %.2f' % score ** 0.5 if a.loop else '')
+              + (', EXACT' if match else ', hash differs'))
+    print('%d restored (%d exact), %d skipped'
+          % (len(found) - failed, exact, failed))
     return 1 if failed else 0
 
 

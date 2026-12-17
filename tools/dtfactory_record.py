@@ -90,10 +90,9 @@ def main():
     ap.add_argument('--filter-type', type=int, default=0,
                     help='CC 76 value for track 1 (default 0)')
     ap.add_argument('--loop', action='store_true',
-                    help='play each sample looped (CC 17 = 2) for 1 s and '
-                         'keep 0.8 s from the onset: for single-cycle '
-                         'samples, which are too short to restore from one '
-                         'playback (dtfactory_restore.py --loop)')
+                    help='play each sample looped (CC 17 = 2) and keep a bit '
+                         'more than two passes from the onset, at least '
+                         '0.8 s, for dtfactory_restore.py --loop')
     ap.add_argument('--onset', type=float, default=1e-4,
                     help='level where a sample starts (default 1e-4)')
     ap.add_argument('--tolerance', type=float, default=0.05,
@@ -163,7 +162,11 @@ def main():
         slot = a.first_slot + k
         cc(SLOT_CC, slot)          # 0 is OFF, 1..127 the pool slots
         time.sleep(1.0 if k == 0 else 0.6)   # 200 ms was not always enough
-        seconds = 1.0 if a.loop else frames / RATE + 1.5
+        # Looped: a bit more than two passes, so one whole pass comes after
+        # the start has settled.
+        keep = (max(int(0.8 * RATE), int(2.2 * frames) + 5800) if a.loop
+                else frames)
+        seconds = keep / RATE + 0.2 if a.loop else frames / RATE + 1.5
         rec = sd.rec(int((seconds + 0.5) * RATE), samplerate=RATE,
                      channels=chans, dtype='float32', device=dev)
         time.sleep(0.3)
@@ -183,7 +186,6 @@ def main():
         # The sound's own length: last point above the level, from onset.
         # Overbridge can drop a 4096-frame block without a warning: a run
         # of exact zeros inside the sound. Take it again then.
-        keep = int(0.8 * RATE) if a.loop else frames
         z = (x[start:start + keep] == 0.0).astype(np.int8)
         runs = np.diff(np.concatenate([[0], z, [0]]))
         lens = np.flatnonzero(runs == -1) - np.flatnonzero(runs == 1)

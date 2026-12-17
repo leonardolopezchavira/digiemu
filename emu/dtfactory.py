@@ -76,10 +76,10 @@ TABLES = {
 # neutral, volume and velocity 127, filter type 0, the track's Overbridge
 # channel) against the sample: measured 17 Dec 2026 by playing test tones
 # in the emulator (main out = 0.604 x sample) and comparing the hardware's
-# main out with its track channel (track = 0.3386 x main). The playback
-# inverts the waveform, hence the sign. It varies a little with pitch
-# (4.94 at 270 Hz, 4.62 at 3.7 kHz).
-RECORDING_GAIN = -4.94
+# main out with its track channel (track = 0.3386 x main). It varies a
+# little with pitch (4.94 at 270 Hz, 4.62 at 3.7 kHz). This is only a rough
+# copy: tools/dtfactory_restore.py --loop gives exact ones (use --gain 1).
+RECORDING_GAIN = 4.94
 
 
 class Error(Exception):
