@@ -225,6 +225,14 @@ MASTER_VOLUME = (90, 195, 36)
 # rather than a turn (DigitaktPanel.KNOB_PUSH).
 PUSH_SLOP = 3
 
+# The shortest time between two wheel notches on one knob, on Tk 8.6 on
+# macOS, where a trackpad swipe is a stream of events (DigitaktPanel._wheel).
+# DIGIEMU_WHEEL_MS sets it; 0 lets every event through.
+try:
+    WHEEL_GAP_MS = float(os.environ.get('DIGIEMU_WHEEL_MS', '100'))
+except ValueError:
+    WHEEL_GAP_MS = 100.0
+
 
 PANEL_W, PANEL_H = 1160, 790      # the drawn control surface
 
@@ -339,6 +347,8 @@ class DigitaktPanel(tk.Tk):
         self.text_fill = {}      # code -> the caption's own colour
         self.face_of = {}        # code -> (face, edge): KEY_FACES' keys
         self.enc_items = {}      # code -> [ring, mark, angle]
+        self._wheel_acc = {}     # code -> wheel delta not yet a notch
+        self._wheel_last = {}    # code -> (time, step) of the last notch
         self._named = False
         self.led_of = {}         # button code -> LED id
         self.page_items = []     # (LED id, oval) for the pattern-page LEDs
@@ -958,8 +968,7 @@ class DigitaktPanel(tk.Tk):
                 # so it is attempted rather than assumed.
                 try:
                     c.tag_bind(item, '<MouseWheel>',
-                               lambda e, k=code: self.turn(
-                                   k, 1 if e.delta > 0 else -1, e))
+                               lambda e, k=code: self._wheel(k, e))
                 except tk.TclError:
                     pass
                 c.tag_bind(item, '<Button-4>',
@@ -1062,6 +1071,39 @@ class DigitaktPanel(tk.Tk):
         if step:
             self._drag_acc -= step
             self.turn(code, step)
+
+    def _wheel(self, code, event):
+        """A <MouseWheel> event on an encoder -> notches.
+
+        Windows, and Tk 9 everywhere, report 120 per notch, and a touchpad
+        sends parts of one: they are added up, and each whole 120 is a
+        notch. Tk 8.6 on macOS reports every event as at least one line,
+        and a trackpad or a Magic Mouse sends a smooth stream of them:
+        about 40 in half a second for one swipe, each of which was a notch.
+        There, on a panel whose notch is several wire counts (the mk1
+        Digitakt and Digitone), a notch is let through at most once every
+        WHEEL_GAP_MS on each knob, and the rest of the stream is dropped.
+        """
+        delta = event.delta
+        if not delta:
+            return
+        if sys.platform == 'win32' or tk.TkVersion >= 9:
+            acc = self._wheel_acc.get(code, 0) + delta
+            steps = int(acc / 120)
+            self._wheel_acc[code] = acc - steps * 120
+            if steps:
+                self.turn(code, steps, event)
+            return
+        step = 1 if delta > 0 else -1
+        if (WHEEL_GAP_MS > 0
+                and getattr(self.emu.device, 'encoder_counts', 1) > 1):
+            now = time.monotonic()
+            last_at, last_step = self._wheel_last.get(code, (None, 0))
+            if (last_at is not None and last_step == step
+                    and now - last_at < WHEEL_GAP_MS / 1000.0):
+                return
+            self._wheel_last[code] = (now, step)
+        self.turn(code, step, event)
 
     def turn(self, code, step, event=None):
         if event is not None and event.state & 0x0001:

@@ -77,7 +77,7 @@ from emu.longrun import (attach_native_timer, build, never_fake_set_posts,
 from emu.dtim import Dtims, Timers
 from emu import (audioout, config, controller, device as devices, edma_sw,
                  intfrc, macactivity, midi, modelboard, native, panel,
-                 panelin, panelleds, symbols, usbrpc)
+                 panelin, panelleds, rawknob, symbols, usbrpc)
 from emu import sampler
 from emu.pit import INSTR_PER_SEC, Pits, intro_running
 from emu.screen import png
@@ -936,6 +936,7 @@ class Emulator(threading.Thread):
             # until now there is no device or firmware to look them up by
             # (started before it, the port silently never opened).
             self._start_usb(m)
+            self._start_raw_knobs(m)
         except SETUP_ERRORS as exc:                    # noqa: BLE001
             self.error = self._describe_failure(exc)
             self.stats['status'] = 'failed to load'
@@ -1588,6 +1589,21 @@ class Emulator(threading.Thread):
                 or self.audio_muted):
             return None
         return self._out_queued_ms(out) / 1000.0
+
+    def _start_raw_knobs(self, m):
+        """Hook the screens that read a knob's raw count (emu/rawknob.py),
+        so a notch is one step there too. DIGIEMU_RAW_KNOB=0 leaves them."""
+        if os.environ.get('DIGIEMU_RAW_KNOB') == '0':
+            return
+        cfg = rawknob.config_for(self.device,
+                                 getattr(self.firmware, 'sha256', None))
+        if cfg is None:
+            return
+        counts = getattr(self.device, 'encoder_counts', 1)
+        n = rawknob.install(m.uc, cfg['sites'], counts)
+        if n:
+            print('[gui] raw-count knob screens: %d, count / %d'
+                  % (n, counts), flush=True)
 
     def _start_usb(self, m):
         """Open the USB MIDI port (emu/usbrpc.py), for a window, when the

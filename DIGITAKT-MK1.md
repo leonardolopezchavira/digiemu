@@ -880,6 +880,51 @@ The second start also occurs on the other machines. It adds 9 s on the
 Digitone and the Model:Samples, and 28 s on the Model:Cycles. We found the
 overrun only on the Digitakt.
 
+## Knob counts and the mouse wheel
+
+<!-- This section is in ASD-STE100 (Simplified Technical English). -->
+
+**On some screens, one wheel notch moved four steps. For example, LEVEL/DATA
+moved four letters in the name editor.** The fix is in `emu/rawknob.py` and
+in `DigitaktPanel._wheel`.
+
+The window sends each notch as four counts (`[panel] encoder_counts = 4`).
+Most screens use the encoder driver of the firmware (0x400c0486). This driver
+has a dead zone, and at one count for each notch the knobs felt dead. Some
+screens do not use the driver. They read the count directly through
+0x400c0256 (the count, multiplied by 8 when you push the knob). On these
+screens, each count is one step.
+
+`[[raw_knob]]` in `devices/digitakt.toml` gives the instruction after each of
+these reads in MAIN OS 1.53. At this instruction, d0 holds the count. A hook
+divides d0 by `encoder_counts` and rounds away from zero. Thus one notch
+gives one step, and a pushed notch gives 8 steps, as on the hardware. The
+other screens continue to get four counts. The hooked screens are:
+
+- `NameView` (PROJECT NAME and the other name screens): 0x400c60f6
+- `MultiChoiceWindow`: 0x400c52d0
+- `NoteSetupMenuView`, knobs E and F: 0x4003f72c, 0x4003f74a
+- `VerticalMenuView`, items with the flag at +0x50: 0x400c911e
+- `SamplerView`, knobs A to D: 0x400a7d86, 0x400a7dc0, 0x400a7e2e,
+  0x400a7e6a
+
+To stop the hooks, set `DIGIEMU_RAW_KNOB=0`.
+
+The firmware adds the counts of each knob for four ticks. Then it clamps the
+sum to +/-30 (0x400d36ac). Thus, a fast burst of more than 8 notches in one
+flush loses the remaining notches.
+
+**The mouse wheel on macOS.** Tk 8.6 on macOS gives each wheel event as one
+line or more. A swipe on a trackpad or a Magic Mouse sends approximately 40
+events in half a second. Before, each event was one notch. Now, on a panel
+with more than one count for each notch (the Digitakt and the Digitone), the
+window sends a maximum of one notch for each knob in each 100 ms. It ignores
+the other events of the stream. A change of direction goes through
+immediately. To change the time, set `DIGIEMU_WHEEL_MS` (0 lets all events
+through). On Windows, and with Tk 9, the window adds the wheel deltas and
+sends one notch for each 120. The Model windows (one count for each notch)
+do not change.
+
 ## Known limits
 
 **Corrected 09-23: the sequencer notes below are superseded, and kept as the
