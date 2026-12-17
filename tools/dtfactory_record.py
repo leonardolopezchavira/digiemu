@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Record the samples in a real Digitakt's sample pool over Overbridge.
+
+The Digitakt does not send its factory samples over USB, but it plays
+them. This tool plays each pool slot on track 1 with neutral settings and
+records the track's own Overbridge channel. emu/dtfactory.py then puts the
+recordings in emutron's factory sample area. The recordings are close
+copies, not exact ones: the Digitakt's playback changes the samples a
+little.
+
+    python tools/dtfactory_record.py --list factory-list.json \\
+        --folder "/factory/Drums/Acoustic/Ambient Kit" --first-slot 9 \\
+        --out recordings/
+
+Before you start: put the Digitakt in Overbridge mode, connect it by USB
+and load the samples of --folder into the pool, in the order the +Drive
+browser lists them, from slot --first-slot. The tool sends MIDI to track 1
+only (notes and CCs on channel 1). It never saves anything on the
+Digitakt: reload the project afterwards without saving.
+
+For each slot the tool records until the sound stops, cuts the recording
+at the sample's real length (from the device listing) and writes
+<out>/<path without /factory/>.wav (48 kHz, mono, 32-bit float). It
+checks each length against the listing, so a wrong order shows at once.
+
+Needs: sounddevice, numpy, python-rtmidi (uv run --with ...).
+"""
+import argparse
+import json
+import os
+import struct
+import sys
+import time
+
+RATE = 48000
+DEVICE = 'Digitakt'
+PORT = 'Elektron Digitakt'
+TRACK_CHANNEL = 2          # input index: Main L, Main R, Kick 1, ...
+
+# Track 1 neutral sound: (CC, value). Digitakt mk1 CC map.
+NEUTRAL = [
+    (16, 64), (17, 0), (18, 0), (20, 0), (21, 127), (22, 0), (23, 127),
+    (70, 0), (71, 127), (72, 127), (73, 127), (74, 127), (75, 0), (77, 64),
+    (78, 0), (79, 127), (80, 127), (81, 0), (82, 0), (83, 0), (10, 64),
+    (7, 127), (109, 64), (95, 127),
+]
+SLOT_CC = 19
+
+
+def natural_order(names):
+    """The +Drive browser's order (emu/ekfsformat.natcmp)."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from emu.ekfsformat import name_key
+    return sorted(names, key=name_key)
+
+
+def write_wav(path, samples):
+    import numpy as np
+    data = np.asarray(samples, dtype='<f4').tobytes()
+    head = b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVE'
+    head += b'fmt ' + struct.pack('<IHHIIHH', 16, 3, 1, RATE, RATE * 4, 4, 32)
+    head += b'data' + struct.pack('<I', len(data))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(head + data)
+
+
+def onset(x, level):
+    import numpy as np
+    idx = np.flatnonzero(np.abs(x) > level)
+    return int(idx[0]) if len(idx) else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--list', required=True, help='factory-list.json')
+    ap.add_argument('--folder', required=True,
+                    help='factory folder loaded in the pool, e.g. '
+                         '"/factory/Toolbox/Noise"')
+    ap.add_argument('--first-slot', type=int, required=True,
+                    help='pool slot of the folder\'s first sample (1..127)')
+    ap.add_argument('--count', type=int, help='only the first N samples')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--filter-type', type=int, default=0,
+                    help='CC 76 value for track 1 (default 0)')
+    ap.add_argument('--onset', type=float, default=1e-4,
+                    help='level where a sample starts (default 1e-4)')
+    ap.add_argument('--tolerance', type=float, default=0.05,
+                    help='allowed length difference (default 5%%)')
+    a = ap.parse_args()
+
+    import numpy as np
+    import rtmidi
+    import sounddevice as sd
+
+    with open(a.list) as f:
+        listing = {r['path']: r['size'] for r in json.load(f)['files']}
+    folder = a.folder.rstrip('/')
+    names = [p[len(folder) + 1:] for p in listing
+             if p.startswith(folder + '/') and '/' not in p[len(folder) + 1:]]
+    names = natural_order(names)
+    if a.count:
+        names = names[:a.count]
+    if not names:
+        raise SystemExit('no factory samples directly in %s' % folder)
+    if a.first_slot + len(names) - 1 > 127:
+        raise SystemExit('the folder does not fit in the pool from slot %d'
+                         % a.first_slot)
+
+    out = rtmidi.MidiOut()
+    ports = [i for i, n in enumerate(out.get_ports()) if PORT in n]
+    if not ports:
+        raise SystemExit('no MIDI port %r' % PORT)
+    out.open_port(ports[0])
+    dev = [i for i, d in enumerate(sd.query_devices())
+           if DEVICE in d['name'] and d['max_input_channels'] >= 3]
+    if not dev:
+        raise SystemExit('no Overbridge audio device %r' % DEVICE)
+    dev = dev[0]
+    chans = sd.query_devices(dev)['max_input_channels']
+
+    def cc(n, v):
+        out.send_message([0xB0, n, v])
+        time.sleep(0.01)
+
+    for n, v in NEUTRAL + [(76, a.filter_type)]:
+        cc(n, v)
+
+    report = []
+    for k, name in enumerate(names):
+        path = folder + '/' + name
+        size = listing[path]
+        frames = (size - 80) // 2
+        slot = a.first_slot + k
+        cc(SLOT_CC, slot - 1)
+        time.sleep(0.2)
+        seconds = frames / RATE + 1.5
+        rec = sd.rec(int((seconds + 0.5) * RATE), samplerate=RATE,
+                     channels=chans, dtype='float32', device=dev)
+        time.sleep(0.3)
+        out.send_message([0x90, 60, 127])
+        time.sleep(seconds)
+        out.send_message([0x80, 60, 0])
+        sd.wait()
+        x = rec[:, TRACK_CHANNEL].astype(np.float64)
+        start = onset(x, a.onset)
+        row = {'slot': slot, 'path': path, 'frames': frames}
+        if start is None:
+            row['error'] = 'silent'
+            report.append(row)
+            print('slot %3d  %-40s SILENT' % (slot, name))
+            continue
+        # The sound's own length: last point above the level, from onset.
+        tail = np.flatnonzero(np.abs(x[start:]) > a.onset)
+        heard = int(tail[-1]) + 1 if len(tail) else 0
+        row.update(start=start, heard=heard,
+                   peak=float(np.max(np.abs(x[start:start + frames]))))
+        ok = heard <= frames * (1 + a.tolerance) + 64
+        if heard < frames * (1 - a.tolerance) and frames > 4800:
+            ok = False          # a long sample that ended much too early
+        row['ok'] = bool(ok)
+        y = x[start:start + frames]
+        y = np.concatenate([y, np.zeros(frames - len(y))])
+        rel = path[len('/factory/'):]
+        write_wav(os.path.join(a.out, rel + '.wav'), y)
+        report.append(row)
+        print('slot %3d  %-40s %7d frames, heard %7d, peak %.3f %s'
+              % (slot, name, frames, heard, row['peak'],
+                 '' if ok else '  <-- length does not fit: check the order'))
+    with open(os.path.join(a.out, 'record-%s.json'
+                           % folder.strip('/').replace('/', '_')), 'w') as f:
+        json.dump({'folder': folder, 'first_slot': a.first_slot,
+                   'filter_type': a.filter_type, 'rows': report}, f, indent=1)
+    bad = [r for r in report if not r.get('ok')]
+    print('%d recorded, %d to check' % (len(report) - len(bad), len(bad)))
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
