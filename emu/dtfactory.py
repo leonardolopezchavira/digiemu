@@ -336,6 +336,23 @@ def install_if_needed(root, card):
     return True
 
 
+def pending(root, card):
+    """-> True if the folder holds a valid factory-area.bin whose header
+    block the card does not hold: the firmware needs a cold boot (Rebuild)
+    to see the samples. Reads 16 KB of each, so a list refresh stays fast.
+    An invalid file never asks for a rebuild."""
+    path = os.path.join(root, AREA_FILE)
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(BLOCK)
+        parse_header(head)
+        with open(card, 'rb') as f:
+            f.seek(AREA_OFFSET)
+            return f.read(BLOCK) != head
+    except (OSError, Error):
+        return False
+
+
 def build_from_samples(table, sizes, sample_dir, silence_missing=False,
                        gain=1.0, tones=False):
     """-> (area bytes, report). For each table name, sample_dir holds

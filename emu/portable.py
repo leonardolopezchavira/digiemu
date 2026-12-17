@@ -2094,6 +2094,19 @@ def _busy_status(holder):
     return BUILDING if purpose in ('first-run', 'add') else RUNNING
 
 
+FACTORY_REASON = 'new factory samples (factory-area.bin): rebuild to add them'
+
+
+def _factory_pending(paths):
+    """A Digitakt folder with a factory-area.bin its card does not hold yet
+    (emu/dtfactory.py): only a cold boot mounts it."""
+    try:
+        from emu import dtfactory
+        return dtfactory.pending(paths.root, paths.card)
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
 def status_of(fwdir, running=None, label=None):
     """-> {'fwdir','slug','label','status','reason','size','device',
     'app_version'} for the list. `running` is 'first-run'/'panel' when the
@@ -2142,6 +2155,8 @@ def status_of(fwdir, running=None, label=None):
         return info
     if snap and _marked_incompatible(state, snap):
         info.update(status=REBUILD, reason=INCOMPATIBLE_REASON)
+    elif snap and _factory_pending(paths):
+        info.update(status=REBUILD, reason=FACTORY_REASON)
     elif snap:
         info['status'] = READY
     elif reason == 'card-changed':

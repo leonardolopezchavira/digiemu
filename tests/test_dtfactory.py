@@ -119,3 +119,16 @@ def test_install_if_needed(tmp_path):
     assert df.install_if_needed(str(tmp_path), str(card)) is True
     assert df.install_if_needed(str(tmp_path), str(card)) is False
     assert df.card_has_area(str(card), area)
+
+
+def test_pending(tmp_path):
+    card = tmp_path / 'plusdrive.img'
+    card.write_bytes(bytes(512))
+    assert not df.pending(str(tmp_path), str(card))
+    (tmp_path / df.AREA_FILE).write_bytes(bytes(df.BLOCK))      # invalid
+    assert not df.pending(str(tmp_path), str(card))
+    area = df.build_area([(5, df.silent_sample(100))])
+    (tmp_path / df.AREA_FILE).write_bytes(area)
+    assert df.pending(str(tmp_path), str(card))
+    df.install(area, str(card))
+    assert not df.pending(str(tmp_path), str(card))
