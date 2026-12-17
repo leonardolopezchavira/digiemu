@@ -689,6 +689,151 @@ class Ekfs(object):
             report.append((d, len(self.dir_entries(d)), (old, links[d])))
         return report
 
+    # -- damaged directories ---------------------------------------------
+    # A flush of the card that stopped part way (see emu/cardjournal.py)
+    # left directories whose entry is in their parent but whose own blocks
+    # were never written: all zeros. The firmware walks a block entry by
+    # entry, adding each record length, with no test for 0, so adding a
+    # file to such a directory loops for ever (0x40079010..0x40079060 on
+    # Model:Samples 1.13), and Transfer waits and fails.
+
+    def _dir_tree(self):
+        """-> [(inode, parent, path)] for every directory on the card
+        reachable from the root, parents first."""
+        out, seen, todo = [], set(), [(ROOT_INODE, ROOT_INODE, '/')]
+        while todo:
+            d, parent, path = todo.pop(0)
+            if d in seen or d >= RAM_INODE:
+                continue
+            seen.add(d)
+            out.append((d, parent, path))
+            try:
+                entries = self.dir_entries(d)
+            except Error:
+                continue
+            for _loc, ino, name, typ in entries:
+                if (typ == TYPE_DIR and name not in (b'.', b'..')
+                        and ino < RAM_INODE):
+                    todo.append((ino, d, path.rstrip('/') + '/'
+                                 + name.decode('latin-1')))
+        return out
+
+    @staticmethod
+    def _block_ok(buf):
+        """-> True if a directory block's records run exactly to its end,
+        each at least 8 bytes long: the firmware's walk then ends."""
+        o = 0
+        while o < len(buf):
+            if o + 8 > len(buf):
+                return False
+            rec = struct.unpack_from('>H', buf, o + 4)[0]
+            nlen = buf[o + 6]
+            if rec < 8 or o + rec > len(buf) or 8 + nlen > rec:
+                return False
+            o += rec
+        return True
+
+    def check_dirs(self):
+        """-> [problem] for every directory whose blocks the firmware would
+        loop on, or whose indexes or bitmaps disagree with its entries.
+        Each problem is a dict: inode, parent, path, bad_blocks (logical
+        numbers), indexes_ok, bitmap_ok."""
+        problems = []
+        iraw, braw = self._bitmap('inode'), self._bitmap('block')
+        for d, parent, path in self._dir_tree():
+            raw = self.inode(d)
+            if raw[0] != TYPE_DIR:
+                problems.append({'inode': d, 'parent': parent, 'path': path,
+                                 'bad_blocks': [], 'indexes_ok': False,
+                                 'bitmap_ok': False, 'not_a_dir': True})
+                continue
+            size = struct.unpack_from('>I', raw, 0x04)[0]
+            bad, phys_all = [], []
+            for lb in range(max(1, size // BLOCK_BYTES)):
+                phys = self.physical(raw, lb)
+                if phys is None or not self._block_ok(self.block(phys)):
+                    bad.append(lb)
+                if phys is not None:
+                    phys_all.append(phys)
+            index_phys = [self.physical(raw, lg) for lg in INDEX_LOGICAL]
+            indexes_ok = None not in index_phys
+            if indexes_ok and not bad:
+                # Each index lists every entry once. Only the count is
+                # compared: the firmware's order after deletes may differ
+                # from a fresh rebuild without being wrong.
+                n = len(self.dir_entries(d))
+                indexes_ok = all(struct.unpack_from('>H', self.block(q), 0)[0]
+                                 == n for q in index_phys)
+            phys_all += [p for p in index_phys if p is not None]
+            bitmap_ok = bool(self._bit(iraw, d)) and all(
+                self._bit(braw, p) for p in phys_all)
+            if bad or not indexes_ok or not bitmap_ok:
+                problems.append({'inode': d, 'parent': parent, 'path': path,
+                                 'bad_blocks': bad, 'indexes_ok': indexes_ok,
+                                 'bitmap_ok': bitmap_ok})
+        return problems
+
+    def fix_dirs(self, problems=None):
+        """Repair what check_dirs() finds: a damaged block keeps the
+        entries that can still be read (a blank first block gets '.' and
+        '..'), the rest of it becomes free space; then the directory's
+        indexes are rebuilt, its link count corrected and its blocks marked
+        in use. Files whose entries were in a blank block are not found
+        again (their data stays on the card, unreferenced).
+        -> the problems it fixed."""
+        if problems is None:
+            problems = self.check_dirs()
+        iraw, braw = self._bitmap('inode'), self._bitmap('block')
+        fixed = []
+        for p in problems:
+            if p.get('not_a_dir'):
+                continue
+            d, parent = p['inode'], p['parent']
+            raw = self.inode(d)
+            for lb in p['bad_blocks']:
+                phys = self.physical(raw, lb)
+                if phys is None:
+                    continue
+                keep = [(ino, name, typ) for _o, _r, ino, name, typ
+                        in self.parse_dir(self.block(phys))
+                        if ino and name not in ('.', '..')]
+                if lb == 0:
+                    keep = [(d, '.', TYPE_DIR), (parent, '..', TYPE_DIR)] \
+                        + keep
+                if keep:
+                    self.put_block(phys, _dir_block(keep))
+                else:                    # one free record, end to end
+                    buf = bytearray(BLOCK_BYTES)
+                    struct.pack_into('>IHBB', buf, 0, 0, BLOCK_BYTES, 0, 0)
+                    self.put_block(phys, buf)
+            self.rebuild_indexes(d)
+            size = struct.unpack_from('>I', raw, 0x04)[0]
+            for lg in list(range(max(1, size // BLOCK_BYTES))) + \
+                    list(INDEX_LOGICAL):
+                phys = self.physical(raw, lg)
+                if phys is not None:
+                    self._set_bit(braw, phys)
+            self._set_bit(iraw, d)
+            fixed.append(p)
+        if fixed:
+            self._put_bitmap('inode', iraw)
+            self._put_bitmap('block', braw)
+            # Link counts: '.', the entry in its parent, one per child '..'.
+            dirs = [d for d, _p, _path in self._dir_tree()]
+            links = {d: 0 for d in dirs}
+            for d in dirs:
+                for _loc, ino, _name, _typ in self.dir_entries(d):
+                    if ino in links:
+                        links[ino] += 1
+            for p in fixed:
+                d = p['inode']
+                raw = self.inode(d)
+                if d in links and struct.unpack_from(
+                        '>H', raw, 0x02)[0] != links[d]:
+                    struct.pack_into('>H', raw, 0x02, links[d])
+                    self.put_inode(d, raw)
+        return fixed
+
     def add_dir_entry(self, dir_inode_n, name, target, typ):
         """Insert one entry into a directory's first extent block, then
         rebuild its indexes -- without those the firmware never sees it."""

@@ -70,7 +70,7 @@ from tkinter import ttk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from unicorn import UcError
+from unicorn import UC_HOOK_BLOCK, UcError
 from unicorn.m68k_const import UC_M68K_REG_A7, UC_M68K_REG_PC, UC_M68K_REG_SR
 from emu.longrun import (attach_native_timer, build, never_fake_set_posts,
                          spin)
@@ -296,6 +296,14 @@ def _replace(src, dst):
         return os.replace(src, dst)
     return replace_retry(src, dst)
 
+
+
+def _flush_tb(uc):
+    """Drop the engine's translated code, so a hook added or removed now
+    applies to code it has already translated."""
+    flush = getattr(uc, 'ctl_flush_tb', None)
+    if flush is not None:
+        flush()
 
 class Emulator(threading.Thread):
     """Runs the firmware and publishes a framebuffer. Owns no widgets.
@@ -1798,6 +1806,7 @@ class Emulator(threading.Thread):
                  else s['px'], s['wall_ips'] / 1e6, 100.0 * s['real'],
                  note), flush=True)
         self._report_dsp()
+        self._check_stall()
         smp = getattr(self, '_sampler', None)
         if smp is not None and time.time() - self._sampler_t >= \
                 self.PROFILE_EVERY_S:
@@ -1805,6 +1814,93 @@ class Emulator(threading.Thread):
             smp.report()
 
     PROFILE_EVERY_S = 30.0
+
+    # The main loop counter still for this many reports in a row (each
+    # about 4 emulated seconds) while the timers run is a freeze: the
+    # firmware stops answering, and Transfer waits and then fails.
+    STALL_REPORTS = 3
+    STALL_BLOCKS = 200_000          # basic blocks to sample, once per freeze
+
+    def _check_stall(self):
+        """Once per freeze of the main loop, say where the CPU is: a
+        histogram of the basic blocks it runs over the next
+        STALL_BLOCKS, the current task, a stack scan and the USB port's
+        last messages. These go to the log (logs/panel.log in a firmware
+        folder), so a freeze someone meets can be found afterwards."""
+        s = self.stats
+        m = getattr(self, '_m', None)
+        if m is None or s['mainloop'] == 0:
+            return
+        if s['mainloop'] != getattr(self, '_stall_last', None):
+            self._stall_last = s['mainloop']
+            self._stall_count = 0
+            self._stall_dumped = False
+            return
+        self._stall_count = getattr(self, '_stall_count', 0) + 1
+        self._stall_finish(m)
+        if self._stall_count < self.STALL_REPORTS or \
+                getattr(self, '_stall_dumped', False) or \
+                getattr(self, '_stall_hook', None) is not None:
+            return
+        self._stall_dumped = True
+        print('[stall] the main loop has not run for %d reports (mainloop '
+              '%d); sampling where the CPU is' % (self._stall_count,
+                                                  s['mainloop']), flush=True)
+        try:
+            a7 = m.uc.reg_read(UC_M68K_REG_A7)
+            print('[stall] pc 0x%08x  a7 0x%08x  tcb 0x%08x'
+                  % (s.get('pc', 0), a7, s.get('tcb', 0)), flush=True)
+            for offset, addr in self._stack_backtrace(m)[:24]:
+                print('[stall]   stack +0x%03x  0x%08x' % (offset, addr),
+                      flush=True)
+        except Exception as exc:                          # noqa: BLE001
+            print('[stall] no stack scan: %s' % exc, flush=True)
+        usb = self.usb
+        if usb is not None:
+            for line in usb.rpc.state():
+                print('[stall] usb %s' % line, flush=True)
+        counts = self._stall_counts = collections.Counter()
+        seen = [0]
+
+        def block(uc, address, size, data):
+            # Counted until full; the hook goes at the next report, between
+            # runs (taking it out from inside a run is not safe here).
+            if seen[0] < self.STALL_BLOCKS:
+                seen[0] += 1
+                counts[address] += 1
+
+        try:
+            self._stall_hook = m.uc.hook_add(UC_HOOK_BLOCK, block)
+            _flush_tb(m.uc)      # code already translated has no hook yet
+        except Exception as exc:                          # noqa: BLE001
+            self._stall_hook = None
+            print('[stall] no block sample: %s' % exc, flush=True)
+
+    def _stall_finish(self, m):
+        """Between runs: take the block hook out once it has its sample
+        (or after one report anyway) and print the histogram."""
+        hook = getattr(self, '_stall_hook', None)
+        if hook is None:
+            return
+        self._stall_hook = None
+        try:
+            m.uc.hook_del(hook)
+            _flush_tb(m.uc)
+        except Exception as exc:                          # noqa: BLE001
+            print('[stall] hook not removed: %s' % exc, flush=True)
+        self._stall_print(self._stall_counts)
+
+    @staticmethod
+    def _stall_print(counts):
+        total = sum(counts.values())
+        if not total:
+            print('[stall] no blocks sampled', flush=True)
+            return
+        print('[stall] %d blocks sampled, %d distinct; the busiest:'
+              % (total, len(counts)), flush=True)
+        for address, n in counts.most_common(30):
+            print('[stall]   0x%08x  %6d  %4.1f%%'
+                  % (address, n, 100.0 * n / total), flush=True)
 
     def _report_dsp(self):
         """The Digitone's two threads since the last report: how busy the

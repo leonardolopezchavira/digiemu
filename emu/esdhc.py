@@ -49,7 +49,7 @@ import mmap
 import os
 import struct
 
-from emu import sparse
+from emu import cardjournal, sparse
 from emu.edma import (
     SERQ,
     TCD_BASE,
@@ -280,6 +280,7 @@ def ext_csd(sectors=PART['sectors_slc'], slc=True):
 
 # Card.flush zeroes erased ranges inside the file this many bytes at a time.
 _ZERO_CHUNK = 1 << 20
+SECTOR = 512
 
 
 class Card:
@@ -305,6 +306,12 @@ class Card:
         self.path = path
         self._fh = None
         if path:
+            # A flush that stopped part way left its journal: finish it (or
+            # drop it, if it never reached the card) before the card is read.
+            recovered = cardjournal.recover(path)
+            if recovered:
+                print('[card] %s: journal of an unfinished flush %s'
+                      % (path, recovered), flush=True)
             new = not os.path.exists(path) or os.path.getsize(path) == 0
             self._fh = open(path, 'a+b' if new else 'r+b')
             if new:
@@ -318,7 +325,13 @@ class Card:
         self.selected = False
         # OCR: bit31 power-up done, bit30 sector addressing, voltage window.
         self.ocr = 0xC0FF8080
-        self.overlay = {}
+        # Written sectors: {sector number: bytearray(512)}, each the whole
+        # sector as it reads now. It was one dict entry per byte, about 99
+        # bytes of memory per byte written: a 252 MB Transfer to
+        # Model:Samples needed ~25 GB, and on an 8 GB Mac the close took 9
+        # minutes. `overlay` is still there as {offset: byte}, for
+        # snapshots and tests.
+        self._sec = {}
         # Erased byte ranges, [lo, hi), merged and kept sorted. NOT expanded
         # into `overlay`: FORMAT +DRIVE erases about 1.5 GB, which as one
         # dict entry per byte would be gigabytes of host memory for data that
@@ -381,8 +394,20 @@ class Card:
         """
         if hi <= lo:
             return
-        for key in [k for k in self.overlay if lo <= k < hi]:
-            del self.overlay[key]
+        # Whichever is shorter to walk: the range or the overlay. Walking a
+        # large overlay for every small erase slowed a long Transfer.
+        first, last = lo // SECTOR, (hi - 1) // SECTOR
+        if last - first + 1 < len(self._sec):
+            hit = [n for n in range(first, last + 1) if n in self._sec]
+        else:
+            hit = [n for n in self._sec if first <= n <= last]
+        for n in hit:
+            a, b = max(lo, n * SECTOR), min(hi, (n + 1) * SECTOR)
+            if b - a == SECTOR:
+                del self._sec[n]
+            else:                        # part of it: those bytes read 0
+                buf = self._sec[n]
+                buf[a - n * SECTOR:b - n * SECTOR] = bytes(b - a)
         merged = []
         for a, b in sorted(self.erased + [(lo, hi)]):
             if merged and a <= merged[-1][1]:
@@ -420,10 +445,17 @@ class Card:
                 a, b = max(lo, start), min(hi, start + length)
                 if a < b:
                     data[a - start:b - start] = bytes(b - a)
-            for offset in range(length):
-                value = self.overlay.get(start + offset)
-                if value is not None:
-                    data[offset] = value
+            if length and self._sec:
+                first, last = start // SECTOR, (start + length - 1) // SECTOR
+                if last - first + 1 < len(self._sec):
+                    hit = [n for n in range(first, last + 1)
+                           if n in self._sec]
+                else:
+                    hit = [n for n in self._sec if first <= n <= last]
+                for n in hit:
+                    base = n * SECTOR
+                    a, b = max(start, base), min(start + length, base + SECTOR)
+                    data[a - start:b - start] = self._sec[n][a - base:b - base]
             return bytes(data)
         return None
 
@@ -431,19 +463,56 @@ class Card:
         """Accept block data sent by the host, retaining a sparse overlay."""
         if idx != 25:                 # WRITE_MULTIPLE_BLOCK
             return
-        start = arg * 512
-        self.overlay.update((start + offset, value)
-                            for offset, value in enumerate(payload))
+        self._put(arg * SECTOR, bytes(payload))
+
+    def _put(self, start, payload):
+        """Write `payload` at byte `start` into the sector overlay."""
+        o = 0
+        while o < len(payload):
+            at = start + o
+            n, k = divmod(at, SECTOR)
+            take = min(SECTOR - k, len(payload) - o)
+            buf = self._sec.get(n)
+            if buf is None:
+                if k == 0 and take == SECTOR:
+                    buf = bytearray(payload[o:o + SECTOR])
+                    self._sec[n] = buf
+                    o += take
+                    continue
+                buf = bytearray(self.data_for(18, n, SECTOR))
+                self._sec[n] = buf
+            buf[k:k + take] = payload[o:o + take]
+            o += take
+
+    @property
+    def overlay(self):
+        """-> {byte offset: value} of every written byte (a copy)."""
+        out = {}
+        for n, buf in self._sec.items():
+            base = n * SECTOR
+            out.update((base + i, v) for i, v in enumerate(buf))
+        return out
+
+    @overlay.setter
+    def overlay(self, values):
+        """Replace the written bytes with {byte offset: value}."""
+        self._sec = {}
+        for start, data in cardjournal.runs(values):
+            self._put(start, data)
+
+    def written_bytes(self):
+        """-> how many bytes the overlay holds (whole sectors)."""
+        return len(self._sec) * SECTOR
 
     def flush(self):
         """Fold every overlaid byte into the image file. No-op without a path.
 
-        The overlay is kept: reads prefer it, so this card still reads the
-        same bytes afterwards. Snapshots of a file-backed card do NOT carry it
-        any more -- see Esdhc.checkpoint_state, which empties it once it is on
-        disk.
+        Then the overlay and the erased ranges are emptied: the file holds
+        them, and reads see the file, so this card still reads the same
+        bytes afterwards. Snapshots of a file-backed card do not carry them
+        either (Esdhc.checkpoint_state).
         """
-        if not self.path or not (self.overlay or self.erased):
+        if not self.path or not (self._sec or self.erased):
             return
         if self.image is None:
             raise ValueError('%s: card closed with unwritten data' % self.path)
@@ -458,6 +527,13 @@ class Card:
         # leaves a card whose stamp no longer matches any snapshot, instead
         # of a half-written card that still looks like the old one.
         os.utime(self.path)
+        # All of it goes to the journal first (emu/cardjournal.py): a flush
+        # stopped part way -- a flat battery, a force-quit -- once left a
+        # folder entry on the card without the folder's own list, and the
+        # firmware looped for ever on it. The next open finishes the flush.
+        # Runs are made twice (journal, then card) rather than kept: a large
+        # Transfer would otherwise hold its data three times over.
+        cardjournal.write(self.path, self.erased, self._runs())
         # Only the part of an erase that the file actually covers has to be
         # written: beyond end-of-file the image is sparse and already reads
         # as zero, so a 967 MB erase does not have to allocate 967 MB. On a
@@ -478,18 +554,48 @@ class Card:
                 b = min(hi, a + _ZERO_CHUNK)
                 if zeros is None:
                     zeros = bytes(_ZERO_CHUNK)
+                # Most of an erase is space that already reads as zeros (a
+                # hole of the sparse file, or erased before). Writing zeros
+                # there allocates it: on a Mac a Model:Samples window took
+                # 8 minutes to close after a large Transfer, writing zeros
+                # over the card's empty space. Reading a hole costs nothing.
+                if self.image[a:b] == zeros[:b - a]:
+                    continue
                 self.image[a:b] = zeros[:b - a]
-        if self.overlay:
-            need = max(self.overlay) + 1
+        if self._sec:
+            need = (max(self._sec) + 1) * SECTOR
             if need > len(self.image):
                 # grow the file (sparse: no zeros written) and remap
                 self.image.close()
                 sparse.extend(self._fh, need)
                 self.image = mmap.mmap(self._fh.fileno(), 0)
-            for offset, value in self.overlay.items():
-                self.image[offset] = value
+            for offset, data in self._runs():
+                self.image[offset:offset + len(data)] = data
         self.image.flush()
+        cardjournal.done(self.path)
         os.utime(self.path)
+        # The file holds all of it now, and reads see the file: keeping them
+        # made every later flush (the session save flushes again) redo it.
+        self._sec = {}
+        self.erased = []
+
+    RUN_SECTORS = 2048                  # at most 1 MB per run
+
+    def _runs(self):
+        """Yield (byte offset, bytes): the written sectors as contiguous
+        runs in order, at most RUN_SECTORS each."""
+        run, first, prev = [], None, None
+        for n in sorted(self._sec):
+            if prev is not None and (n != prev + 1
+                                     or len(run) >= self.RUN_SECTORS):
+                yield first * SECTOR, b''.join(run)
+                run, first = [], None
+            if first is None:
+                first = n
+            run.append(self._sec[n])
+            prev = n
+        if run:
+            yield first * SECTOR, b''.join(run)
 
     def close(self):
         """Release the memory map and then the file handle. Safe to repeat.
@@ -583,7 +689,7 @@ class Esdhc:
         """
         self.card.flush()
         if self.card.path:
-            self.card.overlay = {}
+            self.card._sec = {}
             self.card.erased = []
         return {
             'type': 'Esdhc',
@@ -640,8 +746,10 @@ class Esdhc:
         self.dma_bytes = state['dma_bytes']
         self.card.rca = state['card_rca']
         self.card.selected = state['card_selected']
-        self.card.overlay = dict(overlay)
+        # Erased first: a part-sector write reads the rest of its sector.
+        self.card._sec = {}
         self.card.erased = [(int(a), int(b)) for a, b in erased]
+        self.card.overlay = dict(overlay)
         self._reassert_capacity()
 
     def _reassert_capacity(self):

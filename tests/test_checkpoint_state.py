@@ -226,7 +226,7 @@ class CheckpointStateTest(unittest.TestCase):
         model = register_esdhc_checkpoint_component(
             machine, events, profile, components
         )
-        model.card.overlay[7 * 512] = 0xA5
+        model.card.overlay = {7 * 512: 0xA5}
 
         handle, path = tempfile.mkstemp()
         os.close(handle)

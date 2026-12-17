@@ -156,3 +156,87 @@ class EkfsIndexTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlankDirectoryTest(unittest.TestCase):
+    """A flush stopped part way left a directory whose blocks were all
+    zeros; the firmware looped for ever adding a file to it (16 Dec 2026).
+    check_dirs finds it and fix_dirs gives back the firmware's own empty
+    directory, byte for byte (FW_BLOCKS 100..103 above)."""
+
+    def setUp(self):
+        from emu import ekfsformat
+        self.ek = ekfsformat
+        fd, self.path = tempfile.mkstemp(suffix=".img")
+        os.close(fd)
+        self.addCleanup(os.remove, self.path)
+        ekfsformat.format_image(self.path, base=0)
+
+    def test_a_healthy_card_has_no_problems(self):
+        fs = self.ek.Ekfs(self.path, base=0)
+        self.addCleanup(fs.close)
+        self.assertEqual(fs.check_dirs(), [])
+
+    def test_a_blank_directory_is_found_and_rebuilt(self):
+        fs = self.ek.Ekfs(self.path, base=0, write=True)
+        self.addCleanup(fs.close)
+        for blk in (100, 101, 102, 103):
+            fs.put_block(blk, bytes(self.ek.BLOCK_BYTES))
+        problems = fs.check_dirs()
+        self.assertEqual([(p['path'], p['bad_blocks']) for p in problems],
+                         [('/incoming', [0])])
+        self.assertEqual(len(fs.fix_dirs(problems)), 1)
+        for blk in (100, 101, 102, 103):
+            got = bytes(fs.block(blk))
+            self.assertEqual(got[:64], bytes.fromhex(FW_BLOCKS[blk]), blk)
+            self.assertFalse(any(got[64:]), blk)
+        self.assertEqual(fs.check_dirs(), [])
+
+    def test_zeroed_indexes_alone_are_rebuilt(self):
+        fs = self.ek.Ekfs(self.path, base=0, write=True)
+        self.addCleanup(fs.close)
+        fs.put_block(102, bytes(self.ek.BLOCK_BYTES))
+        problems = fs.check_dirs()
+        self.assertEqual([(p['path'], p['bad_blocks'], p['indexes_ok'])
+                          for p in problems], [('/incoming', [], False)])
+        fs.fix_dirs(problems)
+        self.assertEqual(bytes(fs.block(102))[:64],
+                         bytes.fromhex(FW_BLOCKS[102]))
+
+    def test_a_broken_chain_keeps_the_entries_before_it(self):
+        fs = self.ek.Ekfs(self.path, base=0, write=True)
+        self.addCleanup(fs.close)
+        inc = self.ek.find_dir(fs, "incoming")
+        fs.add_file(inc, "a.wav", b"x")
+        fs.add_file(inc, "b.wav", b"y")
+        buf = fs.block(100)
+        # cut the chain after 'a.wav': its record length becomes 0
+        entries = fs.parse_dir(buf)
+        off_b = [o for o, _r, _i, n, _t in entries if n == "b.wav"][0]
+        buf[off_b + 4:off_b + 6] = b"\0\0"
+        fs.put_block(100, buf)
+        self.assertEqual(len(fs.check_dirs()), 1)
+        fs.fix_dirs()
+        names = [n for _l, _i, n, _t in fs.dir_entries(inc)]
+        self.assertEqual(names, [b".", b"..", b"a.wav"])
+        self.assertEqual(fs.check_dirs(), [])
+
+
+class RepairCardTest(unittest.TestCase):
+    def test_repair_card_backs_up_and_repairs(self):
+        from emu import bootstrap, ekfsformat
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, 'plusdrive.img')
+        ekfsformat.format_image(path, base=0)
+        self.assertEqual(bootstrap.repair_card(path, base=0), [])
+        fs = ekfsformat.Ekfs(path, base=0, write=True)
+        fs.put_block(100, bytes(ekfsformat.BLOCK_BYTES))
+        fs.close()
+        fixed = bootstrap.repair_card(path, base=0)
+        self.assertEqual([p['path'] for p in fixed], ['/incoming'])
+        backups = [n for n in os.listdir(d) if '.before-repair-' in n]
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(bootstrap.repair_card(path, base=0), [])
+        for n in os.listdir(d):
+            os.remove(os.path.join(d, n))
+        os.rmdir(d)

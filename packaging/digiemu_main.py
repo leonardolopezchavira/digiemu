@@ -54,6 +54,7 @@ IMPORTS = (
     'emu.dnpanel', 'emu.dt1panel', 'emu.dsplink', 'emu.mdpanel', 'emu.modelboard', 'emu.i2c',
     'emu.ekfsformat', 'emu.uiresume', 'emu.checkpoint', 'emu.extract',
     'emu.snapshot', 'emu.checkpointver', 'emu.sparse', 'emu.samples', 'emu.esdhc',
+    'emu.cardjournal',
     'emu.run', 'emu.config',
     'emu.device', 'emu.longrun', 'emu.panel', 'emu.screen', 'emu.symbols', 'emu.dtim',
     'emu.pit', 'emu.harness', 'emu.native', 'emu.fastuc', 'emu.unicorn_compat',
