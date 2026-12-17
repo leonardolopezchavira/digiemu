@@ -108,3 +108,14 @@ def test_16_bit_at_gain_1_is_copied_exactly():
            + b'data' + struct.pack('<I', 8) + data)
     s = df.wav_to_sample_gain(wav, 1.0)
     assert struct.unpack_from('>4h', s, 0x40) == (-32768, -1, 1, 32767)
+
+
+def test_install_if_needed(tmp_path):
+    card = tmp_path / 'plusdrive.img'
+    card.write_bytes(bytes(512))
+    assert df.install_if_needed(str(tmp_path), str(card)) is False
+    area = df.build_area([(5, df.silent_sample(100))])
+    (tmp_path / df.AREA_FILE).write_bytes(area)
+    assert df.install_if_needed(str(tmp_path), str(card)) is True
+    assert df.install_if_needed(str(tmp_path), str(card)) is False
+    assert df.card_has_area(str(card), area)

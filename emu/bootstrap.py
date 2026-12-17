@@ -1668,6 +1668,21 @@ def first_run(paths, progress=None, cancel=None, options=None, _reboot=True):
                                  'formatted': True, 'seconds': secs},
                         also=lambda s: s.pop('first_boot', None))
 
+    # The Digitakt's factory samples (emu/dtfactory.py): a factory-area.bin
+    # in the folder goes into the card's own area at 768 MB, outside the
+    # sample volume. That changes the card, so the chain below boots cold.
+    from emu import dtfactory
+    try:
+        if dtfactory.install_if_needed(paths.root, paths.card):
+            overall.enter('card')
+            _emitter(overall, 'card')(
+                'note', 'wrote the factory samples (%s) into the card'
+                % dtfactory.AREA_FILE)
+    except dtfactory.Error as exc:
+        overall.enter('card')
+        _emitter(overall, 'card')(
+            'note', 'ignored %s: %s' % (dtfactory.AREA_FILE, exc))
+
     # The chain: ladder -> intro -> settle, each tied to the card. ---------
     # The 'ladder' stage is the cold boot (cold_boot); the stage keeps its
     # name so the launcher, the logs and older firmware.json files agree.

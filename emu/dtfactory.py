@@ -304,6 +304,38 @@ def test_tone(size, index, rate=48000):
     return bytes(head) + bytes(pcm) + bytes(ek.SAMPLE_TRAILER)
 
 
+AREA_FILE = 'factory-area.bin'     # in a Digitakt firmware folder
+
+
+def card_has_area(card, area):
+    """-> True if the card already holds exactly this area."""
+    try:
+        with open(card, 'rb') as f:
+            f.seek(AREA_OFFSET)
+            return f.read(len(area)) == area
+    except OSError:
+        return False
+
+
+def install_if_needed(root, card):
+    """The first run's hook (emu/bootstrap.py): if the firmware folder
+    `root` holds factory-area.bin and the card does not hold it yet, write
+    it into the card. -> True if it wrote. Writing moves the card's stamp,
+    so the first run then boots the card cold, which is where the firmware
+    reads the area. Reset to factory deletes the card but keeps this file,
+    so the next card gets the area again."""
+    path = os.path.join(root, AREA_FILE)
+    if not os.path.exists(path) or not os.path.exists(card):
+        return False
+    with open(path, 'rb') as f:
+        area = f.read()
+    parse_header(area[:BLOCK])
+    if card_has_area(card, area):
+        return False
+    install(area, card)
+    return True
+
+
 def build_from_samples(table, sizes, sample_dir, silence_missing=False,
                        gain=1.0, tones=False):
     """-> (area bytes, report). For each table name, sample_dir holds
